@@ -41,9 +41,11 @@ const DetailModule = (() => {
     if (!backBtn) return;
 
     const i18nKey =
-      originView === "library"
-        ? "detail_back_to_library"
-        : "detail_back_to_explore";
+      originView === "home"
+        ? "detail_back_to_home"
+        : originView === "library"
+          ? "detail_back_to_library"
+          : "detail_back_to_explore";
 
     backBtn.dataset.i18n = i18nKey;
     backBtn.textContent = window.I18n?.t?.(i18nKey) || "";

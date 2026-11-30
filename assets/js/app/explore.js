@@ -4529,7 +4529,10 @@ const ExploreModule = (() => {
     _applyFilters();
   }
 
-  async function _ensureInLibrary(item) {
+  async function _ensureInLibrary(
+    item,
+    { externalCatalog = false } = {}
+  ) {
     const eid = _normalizeId(item?.eid);
     if (!eid) return { ok: false, createdId: null };
 
@@ -4539,7 +4542,7 @@ const ExploreModule = (() => {
       current ||
       (_normalizeId(activeDetailItem?.eid) === eid ? activeDetailItem : null);
 
-    if (currentOrDetail?.__inLibrary) {
+    if (!externalCatalog && currentOrDetail?.__inLibrary) {
       return {
         ok: true,
         createdId: _normalizeId(currentOrDetail.__libraryItemId) || null
@@ -4703,8 +4706,18 @@ const ExploreModule = (() => {
             console.error(syncErr);
           }
 
-          const fresh = _getExploreItemByEid(eid);
-          const resolvedLibraryItemId = _normalizeId(fresh?.__libraryItemId);
+          const fresh = externalCatalog
+            ? _libraryCache.find(entry =>
+                _getCanonicalIdentityKey(entry) ===
+                _getCanonicalIdentityKey(item)
+              )
+            : _getExploreItemByEid(eid);
+
+          const resolvedLibraryItemId = _normalizeId(
+            externalCatalog
+              ? fresh?.id
+              : fresh?.__libraryItemId
+          );
 
           if (!resolvedLibraryItemId) {
             console.error(err);
@@ -5572,6 +5585,56 @@ const ExploreModule = (() => {
     }
   });
 
+  // NEW-04A: reutilizar alta de Explore desde Inicio.
+  async function ensureHomeTrendingLibraryItem(item) {
+    const unavailable = () => ({
+      ok: false,
+      createdId: null
+    });
+
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.title !== "string" ||
+      !item.title.trim()
+    ) {
+      return unavailable();
+    }
+
+    const identity =
+      window.ItemIdentity?.normalizeContentIdentity?.(item);
+
+    if (
+      !identity?.ok ||
+      identity.source !== "tmdb" ||
+      !["serie", "pelicula"].includes(identity.type)
+    ) {
+      return unavailable();
+    }
+
+    const normalized = {
+      ...item,
+      source: identity.source,
+      type: identity.type,
+      externalId: identity.externalId,
+      title: item.title.trim(),
+      __inLibrary: false,
+      __libraryItemId: "",
+      __saving: false
+    };
+
+    normalized.eid =
+      window.ItemIdentity.getExploreEid(normalized);
+
+    if (!normalized.eid) return unavailable();
+
+    return _ensureInLibrary(
+      normalized,
+      { externalCatalog: true }
+    );
+  }
+  // FIN NEW-04A: alta externa.
+
   function openContentDetail(item, options = {}) {
     if (!item) return;
 
@@ -5590,6 +5653,7 @@ const ExploreModule = (() => {
   return {
     init,
     load,
+    ensureHomeTrendingLibraryItem,
     openContentDetail,
     closeContentDetail
   };

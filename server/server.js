@@ -914,7 +914,7 @@ function _normalizeConsumptionEvent(event) {
   const allowedEventsByContent = {
     pelicula: new Set(["watched"]),
     serie: new Set(["episode_watched"]),
-    book: new Set(["read_completed"]),
+    book: new Set(["read_completed", "pages_read"]),
     game: new Set(["played", "completed"])
   };
 
@@ -947,6 +947,12 @@ function _normalizeConsumptionEvent(event) {
 
     meta.season = season;
     meta.episode = episode;
+  }
+
+  if (contentType === "book" && eventType === "pages_read") {
+    const pages = event?.meta?.pages;
+    if (!Number.isSafeInteger(pages) || pages <= 0) return null;
+    meta.pages = pages;
   }
 
   if (contentType === "game" && eventType === "played") {
@@ -2043,7 +2049,11 @@ function _createRegisteredUser(db, {
       explore: _normalizeExploreUiState(),
       library: _normalizeLibraryUiState(),
       lists: _normalizeListsUiState(),
-      whatsNew: normalizeWhatsNewUiState()
+      whatsNew: normalizeWhatsNewUiState(),
+      homeOnboarding: {
+        version: 1,
+        status: "pending"
+      }
     }
   };
 
@@ -3689,6 +3699,41 @@ app.patch("/api/user", _requireAuth, (req, res) => {
   res.json({ user: bucket.profile });
 });
 
+// HOME-07A: respetar bloqueos posteriores al envio.
+function _canAccessReceivedRecommendation(
+  db,
+  ownerUserId,
+  ownerBucket,
+  recommendation
+) {
+  const senderId =
+    String(recommendation?.fromUserId || "").trim();
+
+  if (
+    !senderId ||
+    senderId === ownerUserId ||
+    !Object.prototype.hasOwnProperty.call(
+      db.users,
+      senderId
+    )
+  ) {
+    return false;
+  }
+
+  const senderBucket = db.users[senderId];
+
+  if (!senderBucket || !senderBucket.profile) {
+    return false;
+  }
+
+  return !areUsersBlocked(
+    ownerUserId,
+    ownerBucket.blockedUserIds,
+    senderId,
+    senderBucket.blockedUserIds
+  );
+}
+
 app.get(
   "/api/user/recommendations",
   _requireAuth,
@@ -3710,6 +3755,15 @@ app.get(
           .filter(
             (recommendation) =>
               recommendation.status === "pending"
+          )
+          .filter(
+            (recommendation) =>
+              _canAccessReceivedRecommendation(
+                db,
+                ownerUserId,
+                ownerBucket,
+                recommendation
+              )
           )
           .map((recommendation) => ({
             ...recommendation,
@@ -3755,6 +3809,29 @@ app.patch(
         db,
         ownerUserId
       );
+
+    const requestedId =
+      String(req.params.id || "").trim();
+
+    const requestedRecommendation =
+      ownerBucket.recommendations.find(
+        (recommendation) =>
+          recommendation.id === requestedId
+      );
+
+    if (
+      requestedRecommendation &&
+      !_canAccessReceivedRecommendation(
+        db,
+        ownerUserId,
+        ownerBucket,
+        requestedRecommendation
+      )
+    ) {
+      return res.status(404).json({
+        error: "recommendation_not_found"
+      });
+    }
 
     const resolvedAt =
       new Date().toISOString();
@@ -5308,6 +5385,17 @@ app.patch("/api/user/privacy", _requireAuth, (req, res) => {
     ...normalizedPatch
   });
 
+  // NEW-03A: confirmar privacidad en la misma escritura.
+  // No activar bienvenida ni alterar cuentas habituales.
+  const onboarding = bucket.ui?.homeOnboarding;
+
+  if (
+    onboarding?.version === 1 &&
+    onboarding.status === "pending"
+  ) {
+    onboarding.privacyReviewed = true;
+  }
+
   _writeDb(db);
 
   res.json({
@@ -5591,6 +5679,151 @@ app.patch("/api/user/ui/lists", _requireAuth, (req, res) => {
 
   res.json({ ok: true, ui: bucket.ui.lists });
 });
+
+// NEW-03A: estado real de primeros pasos.
+function _buildHomeOnboardingSteps(bucket) {
+  const state = bucket?.ui?.homeOnboarding;
+
+  if (
+    !state ||
+    state.version !== 1 ||
+    state.status !== "pending"
+  ) {
+    return { variant: "habitual" };
+  }
+
+  const libraryCount = Array.isArray(bucket.library)
+    ? bucket.library.length
+    : 0;
+
+  // La bienvenida v1 nace exclusivamente al confirmar
+  // el correo del registro. No es una nueva verificacion.
+  const steps = {
+    email: true,
+    library: libraryCount >= 5,
+    import: state.importCompleted === true,
+    privacy: state.privacyReviewed === true
+  };
+
+  return {
+    variant: "new",
+    steps,
+    libraryCount,
+    completed: Object.values(steps)
+      .filter(value => value === true).length,
+    total: 4,
+    requiredComplete:
+      steps.email &&
+      steps.library &&
+      steps.privacy
+  };
+}
+
+app.get(
+  "/api/user/ui/home-onboarding/steps",
+  _requireAuth,
+  (req, res) => {
+    const db = _readDb();
+
+    const bucket = _getUserBucket(
+      db,
+      req.session.userId
+    );
+
+    res.set("Cache-Control", "no-store");
+
+    return res.json(
+      _buildHomeOnboardingSteps(bucket)
+    );
+  }
+);
+
+// NEW-01B: salida voluntaria y permanente de bienvenida.
+function _skipHomeOnboarding(bucket) {
+  const state = _buildHomeOnboardingState(bucket);
+
+  // Una cuenta habitual nunca debe reactivar la bienvenida.
+  // Repetir la accion tampoco cambia la fecha original.
+  if (state.variant !== "new") {
+    return false;
+  }
+
+  bucket.ui.homeOnboarding = {
+    ...bucket.ui.homeOnboarding,
+    status: "completed",
+    reason: "skipped",
+    completedAt: new Date().toISOString()
+  };
+
+  return true;
+}
+
+app.patch(
+  "/api/user/ui/home-onboarding",
+  _requireAuth,
+  (req, res) => {
+    res.set("Cache-Control", "no-store");
+
+    // No aceptar estados ni identificadores de cuenta
+    // como instrucciones de modificacion.
+    if (req.body?.action !== "skip") {
+      return res.status(400).json({
+        error: "invalid_home_onboarding_action"
+      });
+    }
+
+    const db = _readDb();
+
+    const bucket = _getUserBucket(
+      db,
+      req.session.userId
+    );
+
+    const changed = _skipHomeOnboarding(bucket);
+
+    // Una peticion repetida no debe escribir de nuevo.
+    if (changed) {
+      _writeDb(db);
+    }
+
+    return res.json(
+      _buildHomeOnboardingState(bucket)
+    );
+  }
+);
+
+// NEW-01: bienvenida exclusiva de nuevas cuentas verificadas.
+function _buildHomeOnboardingState(bucket) {
+  const state = bucket?.ui?.homeOnboarding;
+
+  const pending =
+    state &&
+    state.version === 1 &&
+    state.status === "pending";
+
+  return {
+    variant: pending ? "new" : "habitual"
+  };
+}
+
+app.get(
+  "/api/user/ui/home-onboarding",
+  _requireAuth,
+  (req, res) => {
+    const db = _readDb();
+
+    const bucket = _getUserBucket(
+      db,
+      req.session.userId
+    );
+
+    res.set("Cache-Control", "no-store");
+
+    return res.json(
+      _buildHomeOnboardingState(bucket)
+    );
+  }
+);
 
 app.get("/api/user/ui/whats-new", _requireAuth, (req, res) => {
   const db = _readDb();
@@ -9929,13 +10162,7 @@ app.post(
       });
     }
 
-    const db = _readDb();
-
-    const bucket =
-      _getUserBucket(
-        db,
-        req.session.userId
-      );
+    const userId = req.session.userId;
 
     const summary = {
       total: rows.length,
@@ -9946,7 +10173,10 @@ app.post(
     };
 
     const items = [];
+    const prepared = [];
 
+    // Resolver primero las operaciones asincronas.
+    // No mantener snapshots de la base de datos.
     for (const row of rows) {
       if (
         String(row?.status || "") !==
@@ -10010,31 +10240,34 @@ app.post(
           getTmdbDetail
         });
 
-      const result =
-        _addLibraryItem(
-          bucket,
-          {
-            title:
-              match.title ||
-              data.title,
-            type:
-              match.type ||
-              data.type,
-            source:
-              match.source,
-            externalId:
-              match.externalId,
-            cover:
-              String(match.cover || "")
-                .trim()
-                .slice(0, 500),
-            status:
-              data.status,
-            progress:
-              data.progress,
-            meta: hydratedMeta
-          }
-        );
+      prepared.push({
+        title: match.title || data.title,
+        type: match.type || data.type,
+        source: match.source,
+        externalId: match.externalId,
+        cover: String(match.cover || "")
+          .trim()
+          .slice(0, 500),
+        status: data.status,
+        progress: data.progress,
+        meta: hydratedMeta
+      });
+    }
+
+    // NEW-03A: releer la base actual despues de los await.
+    // Desde aqui hasta _writeDb no hay esperas asincronas.
+    const db = _readDb();
+
+    const bucket = _getUserBucket(
+      db,
+      userId
+    );
+
+    for (const data of prepared) {
+      const result = _addLibraryItem(
+        bucket,
+        data
+      );
 
       if (!result.ok) {
         summary.failed += 1;
@@ -10051,6 +10284,15 @@ app.post(
     }
 
     if (summary.imported > 0) {
+      const onboarding = bucket.ui?.homeOnboarding;
+
+      if (
+        onboarding?.version === 1 &&
+        onboarding.status === "pending"
+      ) {
+        onboarding.importCompleted = true;
+      }
+
       _writeDb(db);
     }
 
@@ -10105,6 +10347,175 @@ app.post(
     );
   }
 );
+
+// HOME-04B3B.1: identificar efectos exactos de una mutacion.
+// HOME-04B3B.2: recibos opacos de corta duracion.
+// No se guardan tokens ni snapshots en la base de datos.
+function _createLibraryUndoReceiptStore({
+  now = () => Date.now(),
+  ttlMs = 120000,
+  maxEntries = 1024
+} = {}) {
+  const entries = new Map();
+
+  if (
+    !Number.isSafeInteger(ttlMs) ||
+    ttlMs <= 0 ||
+    !Number.isSafeInteger(maxEntries) ||
+    maxEntries <= 0
+  ) {
+    throw new TypeError("invalid_undo_store_limits");
+  }
+
+  const clone = value =>
+    JSON.parse(JSON.stringify(value));
+
+  const fingerprint = item =>
+    crypto.createHash("sha256")
+      .update(JSON.stringify(item), "utf8")
+      .digest("hex");
+
+  function prune(at) {
+    for (const [token, record] of entries) {
+      if (record.expiresAt <= at) {
+        entries.delete(token);
+      }
+    }
+  }
+
+  function issue(userId, receipt, previousItem, currentItem) {
+    const ownerId = String(userId || "").trim();
+    const itemId = String(receipt?.itemId || "").trim();
+
+    if (
+      !ownerId ||
+      !itemId ||
+      !previousItem ||
+      !currentItem ||
+      String(previousItem.id || "") !== itemId ||
+      String(currentItem.id || "") !== itemId ||
+      !receipt.updatedAt ||
+      receipt.updatedAt !== currentItem.updatedAt
+    ) {
+      return null;
+    }
+
+    const at = now();
+
+    prune(at);
+
+    let token;
+
+    do {
+      token = crypto.randomBytes(32).toString("hex");
+    } while (entries.has(token));
+
+    const record = {
+      ownerId,
+      itemId,
+      expiresAt: at + ttlMs,
+      receipt: clone(receipt),
+      previousItem: clone(previousItem),
+      fingerprint: fingerprint(currentItem)
+    };
+
+    while (entries.size >= maxEntries) {
+      entries.delete(entries.keys().next().value);
+    }
+
+    entries.set(token, record);
+
+    return token;
+  }
+
+  function lookup(token, userId, itemId, currentItem) {
+    if (
+      typeof token !== "string" ||
+      !/^[a-f0-9]{64}$/.test(token)
+    ) {
+      return null;
+    }
+
+    prune(now());
+
+    const record = entries.get(token);
+
+    if (
+      !record ||
+      record.ownerId !== String(userId || "").trim() ||
+      record.itemId !== String(itemId || "").trim() ||
+      !currentItem ||
+      String(currentItem.id || "") !== record.itemId ||
+      currentItem.updatedAt !== record.receipt.updatedAt ||
+      fingerprint(currentItem) !== record.fingerprint
+    ) {
+      return null;
+    }
+
+    return {
+      receipt: clone(record.receipt),
+      previousItem: clone(record.previousItem)
+    };
+  }
+
+  function consume(token) {
+    return entries.delete(token);
+  }
+
+  return { issue, lookup, consume };
+}
+
+const _libraryUndoReceiptStore =
+  _createLibraryUndoReceiptStore();
+
+function _snapshotLibraryUndoIds(bucket, itemId) {
+  const targetId = String(itemId || "").trim();
+
+  function ids(entries, belongs) {
+    if (!targetId || !Array.isArray(entries)) return [];
+
+    return [...new Set(
+      entries
+        .filter(entry => entry && belongs(entry))
+        .map(entry => String(entry.id || "").trim())
+        .filter(Boolean)
+    )];
+  }
+
+  return {
+    activityIds: ids(
+      bucket.activities,
+      entry => String(entry.targetId || "").trim() === targetId
+    ),
+    consumptionIds: ids(
+      bucket.consumptionHistory,
+      entry => String(entry.itemId || "").trim() === targetId
+    ),
+    notificationIds: ids(
+      bucket.notifications,
+      entry =>
+        entry.action === "rate_content" &&
+        String(entry.itemId || "").trim() === targetId
+    )
+  };
+}
+
+function _buildLibraryUndoReceipt(bucket, itemId, before, next) {
+  const after = _snapshotLibraryUndoIds(bucket, itemId);
+
+  const added = key => {
+    const previous = new Set(before[key]);
+    return after[key].filter(id => !previous.has(id));
+  };
+
+  return {
+    itemId: String(itemId),
+    updatedAt: String(next.updatedAt || ""),
+    activityIds: added("activityIds"),
+    consumptionIds: added("consumptionIds"),
+    notificationIds: added("notificationIds")
+  };
+}
 
 function _applyLibraryTransitionEffects({
   bucket,
@@ -10255,6 +10666,23 @@ function _applyLibraryTransitionEffects({
     }
   }
 
+  // HOME-04B2A: sesion explicita, independiente de la posicion acumulada.
+  if (
+    shouldLogActivity && next.type === "book" &&
+    rawPatch?.consumptionPayload?.eventType === "pages_read"
+  ) {
+    const consumptionEvent = _normalizeConsumptionEvent({
+      id: _uid(),
+      itemId: id,
+      contentType: next.type,
+      itemSnapshot: _buildConsumptionItemSnapshot(next),
+      eventType: "pages_read",
+      occurredAt: nowIso,
+      meta: { pages: rawPatch.consumptionPayload.pages }
+    });
+    if (consumptionEvent) bucket.consumptionHistory.unshift(consumptionEvent);
+  }
+
   if (
     shouldLogActivity &&
     next.type === "game" &&
@@ -10341,6 +10769,190 @@ function _applyLibraryTransitionEffects({
   }
 
 }
+
+// QA-1437F: progreso absoluto de lectura.
+function _planAbsoluteBookProgress({
+  itemId,
+  previousPages,
+  nextPages,
+  previousCompleted,
+  nextCompleted,
+  history
+}) {
+  if (!Number.isSafeInteger(previousPages) ||
+      previousPages < 0 ||
+      !Number.isSafeInteger(nextPages) ||
+      nextPages < 0 ||
+      !Array.isArray(history)) {
+    throw new TypeError("invalid_book_progress");
+  }
+
+  const belongs = event =>
+    String(event?.itemId || "") === itemId &&
+    event?.contentType === "book";
+
+  const candidates = history
+    .map((event, index) => ({ event, index }))
+    .filter(({ event }) => belongs(event))
+    .sort((a, b) =>
+      Date.parse(b.event.occurredAt) -
+      Date.parse(a.event.occurredAt) ||
+      a.index - b.index
+    );
+
+  // AUD-DS09: corregir metadatos de una lectura terminada
+  // no debe crear consumo nuevo.
+  if (previousCompleted && nextCompleted &&
+      nextPages >= previousPages) {
+    return {
+      pagesToAdd: 0,
+      changed: false,
+      history
+    };
+  }
+
+  const correctingCompletion =
+    previousCompleted && !nextCompleted;
+
+  const inspectCompletedCycle = previousCompleted;
+  let completionInspected = false;
+
+  const activePages = [];
+  let completionToRemove = -1;
+  let tracked = 0;
+
+  for (const entry of candidates) {
+    if (entry.event.eventType === "read_completed") {
+      if (inspectCompletedCycle &&
+          !completionInspected) {
+        completionInspected = true;
+
+        if (correctingCompletion) {
+          completionToRemove = entry.index;
+        }
+
+        continue;
+      }
+      break;
+    }
+
+    const pages = entry.event.meta?.pages;
+
+    if (entry.event.eventType !== "pages_read" ||
+        !Number.isSafeInteger(pages) ||
+        pages <= 0) continue;
+
+    tracked += pages;
+
+    if (!Number.isSafeInteger(tracked)) {
+      throw new TypeError("invalid_book_progress");
+    }
+
+    activePages.push(entry);
+  }
+
+  const delta = nextPages - previousPages;
+
+  // Una subida solo registra paginas nuevas.
+  // Una bajada rectifica los registros mas recientes.
+  const pagesToAdd = Math.max(
+    0,
+    Math.min(
+      previousCompleted ? 0 : delta,
+      nextPages - tracked
+    )
+  );
+
+  let remaining = Math.min(
+    tracked,
+    Math.max(0, -delta, tracked - nextPages)
+  );
+
+  const replacements = new Map();
+
+  if (completionToRemove !== -1) {
+    replacements.set(completionToRemove, null);
+  }
+
+  for (const { event, index } of activePages) {
+    if (remaining <= 0) break;
+
+    const pages = event.meta.pages;
+    const amount = Math.min(pages, remaining);
+    remaining -= amount;
+
+    replacements.set(index,
+      amount === pages
+        ? null
+        : {
+            ...event,
+            meta: {
+              ...event.meta,
+              pages: pages - amount
+            }
+          }
+    );
+  }
+
+  return {
+    pagesToAdd,
+    changed: replacements.size > 0,
+    history: history.map((event, index) =>
+      replacements.has(index)
+        ? replacements.get(index)
+        : event
+    ).filter(event => event !== null)
+  };
+}
+
+function _snapshotAbsoluteBookHistory(history, itemId) {
+  return history.map((event, index) => ({
+    index,
+    event
+  })).filter(({ event }) =>
+    String(event?.itemId || "") === itemId &&
+    event?.contentType === "book"
+  ).map(entry => JSON.parse(JSON.stringify(entry)));
+}
+
+function _restoreAbsoluteBookHistory(history, itemId, receipt) {
+  if (!Array.isArray(receipt?.before) ||
+      !Array.isArray(receipt?.after)) return null;
+
+  const current = _snapshotAbsoluteBookHistory(
+    history, itemId
+  );
+
+  const events = entries =>
+    entries.map(entry => entry.event);
+
+  // No sobrescribir operaciones posteriores del mismo libro.
+  if (JSON.stringify(events(current)) !==
+      JSON.stringify(events(receipt.after))) return null;
+
+  const belongs = event =>
+    String(event?.itemId || "") === itemId &&
+    event?.contentType === "book";
+
+  if (!receipt.before.every(entry =>
+    Number.isSafeInteger(entry.index) &&
+    entry.index >= 0 &&
+    belongs(entry.event)
+  )) return null;
+
+  const restored = history.filter(event => !belongs(event));
+
+  for (const entry of receipt.before) {
+    restored.splice(
+      Math.min(entry.index, restored.length),
+      0,
+      JSON.parse(JSON.stringify(entry.event))
+    );
+  }
+
+  return restored;
+}
+// FIN QA-1437F: progreso absoluto de lectura.
 
 app.patch("/api/library/:id", _requireAuth, (req, res) => {
   const id = String(req.params.id);
@@ -10546,6 +11158,96 @@ app.patch("/api/library/:id", _requireAuth, (req, res) => {
     next.status = "completed";
   }
 
+  let readingPlan = null;
+
+  if (Object.prototype.hasOwnProperty.call(
+    rawPatch, "bookProgressMode"
+  )) {
+    const pages = rawPatch.meta?.pagesRead;
+    const total = rawPatch.meta?.totalPages;
+
+    if (!(rawPatch.bookProgressMode === "absolute") ||
+        prev.type !== "book" ||
+        next.type !== "book" ||
+        !shouldLogActivity ||
+        rawPatch.consumptionPayload != null ||
+        !Number.isSafeInteger(pages) ||
+        pages < 0 ||
+        !Number.isSafeInteger(total) ||
+        total <= 0 ||
+        pages > total) {
+      return res.status(400).json({
+        error: "invalid_book_progress"
+      });
+    }
+
+    const previousPages = Number(
+      prev.meta?.pagesRead ?? 0
+    );
+
+    next.meta.pagesRead = pages;
+    next.meta.totalPages = total;
+    next.progress = (pages / total) * 100;
+    next.status = pages === total
+      ? "completed"
+      : pages === 0
+        ? "not_started"
+        : "reading";
+
+    try {
+      readingPlan = _planAbsoluteBookProgress({
+        itemId: id,
+        previousPages,
+        nextPages: pages,
+        previousCompleted: prevCompleted,
+        nextCompleted: pages === total,
+        history: bucket.consumptionHistory
+      });
+    } catch (_) {
+      return res.status(400).json({
+        error: "invalid_book_progress"
+      });
+    }
+  }
+
+  // Rechazar una sesion invalida antes de aplicar efectos o escribir la BD.
+  if (shouldLogActivity && rawPatch?.consumptionPayload?.eventType === "pages_read") {
+    const pages = rawPatch.consumptionPayload.pages;
+    if (prev.type !== "book" || next.type !== "book" ||
+        !Number.isSafeInteger(pages) || pages <= 0) {
+      return res.status(400).json({ error: "invalid_consumption_event" });
+    }
+  }
+
+  // Recibo opcional; no modifica los contratos anteriores.
+  const undoBefore =
+    rawPatch.includeUndoReceipt === true && shouldLogActivity
+      ? _snapshotLibraryUndoIds(bucket, id)
+      : null;
+
+  const readingBefore =
+    readingPlan?.changed && undoBefore
+      ? _snapshotAbsoluteBookHistory(
+          bucket.consumptionHistory, id
+        )
+      : null;
+
+  if (readingPlan) {
+    bucket.consumptionHistory = readingPlan.history;
+  }
+
+  const effectsPatch = readingPlan
+    ? {
+        ...rawPatch,
+        consumptionPayload: readingPlan.pagesToAdd > 0
+          ? {
+              eventType: "pages_read",
+              pages: readingPlan.pagesToAdd
+            }
+          : undefined
+      }
+    : rawPatch;
+
   _applyLibraryTransitionEffects({
     bucket,
     id,
@@ -10553,13 +11255,48 @@ app.patch("/api/library/:id", _requireAuth, (req, res) => {
     prevCompleted,
     next,
     patch,
-    rawPatch,
+    rawPatch: effectsPatch,
     shouldLogActivity,
     nowIso
   });
 
+  const undoReceipt = undoBefore
+    ? _buildLibraryUndoReceipt(bucket, id, undoBefore, next)
+    : null;
+
   bucket.library[idx] = next;
   _writeDb(db);
+
+  if (undoReceipt) {
+    if (readingBefore) {
+      undoReceipt.readingUndo = {
+        before: readingBefore,
+        after: _snapshotAbsoluteBookHistory(
+          bucket.consumptionHistory, id
+        )
+      };
+    }
+
+    // Solo emitir despues de persistir correctamente.
+    // Si el token no puede emitirse, el guardado sigue siendo valido.
+    try {
+      const token = _libraryUndoReceiptStore.issue(
+        req.session.userId,
+        undoReceipt,
+        prev,
+        next
+      );
+
+      if (token) undoReceipt.token = token;
+    } catch (_) {
+      console.warn("[Library] undo receipt unavailable");
+    }
+
+    // La instantanea queda solo en el recibo privado.
+    delete undoReceipt.readingUndo;
+
+    return res.json({ item: next, undoReceipt });
+  }
 
   res.json(next);
 });
@@ -10594,6 +11331,192 @@ app.delete("/api/library/:id", _requireAuth, (req, res) => {
   _writeDb(db);
 
   res.json({ ok: true, deleted: 1 });
+});
+
+// HOME-04B3B.3: restauracion exacta de una operacion autorizada.
+// El cliente no proporciona snapshots ni identificadores a eliminar.
+function _restoreLibraryUndoOperation(
+  bucket,
+  itemId,
+  record
+) {
+  const receipt = record?.receipt;
+  const previous = record?.previousItem;
+
+  if (
+    !receipt ||
+    !previous ||
+    String(receipt.itemId || "") !== itemId ||
+    String(previous.id || "") !== itemId ||
+    !Array.isArray(bucket.library) ||
+    !Array.isArray(bucket.activities) ||
+    !Array.isArray(bucket.consumptionHistory) ||
+    !Array.isArray(bucket.notifications)
+  ) {
+    return null;
+  }
+
+  for (const key of [
+    "activityIds",
+    "consumptionIds",
+    "notificationIds"
+  ]) {
+    if (
+      !Array.isArray(receipt[key]) ||
+      !receipt[key].every(
+        value => typeof value === "string" && value.length > 0
+      )
+    ) {
+      return null;
+    }
+  }
+
+  const idx = bucket.library.findIndex(
+    item => String(item?.id || "") === itemId
+  );
+
+  if (idx === -1) return null;
+
+  const current = bucket.library[idx];
+
+  if (current.updatedAt !== receipt.updatedAt) {
+    return null;
+  }
+
+  // No reintroducir una identidad duplicada al restaurar.
+  if (
+    bucket.library.some(
+      item =>
+        String(item?.id || "") !== itemId &&
+        _isSameLibraryIdentity(item, previous)
+    )
+  ) {
+    return null;
+  }
+
+  const currentTime = Date.parse(current.updatedAt);
+
+  if (!Number.isFinite(currentTime)) return null;
+
+  const restored = {
+    ...JSON.parse(JSON.stringify(previous)),
+    updatedAt: new Date(
+      Math.max(Date.now(), currentTime + 1)
+    ).toISOString()
+  };
+
+  const activityIds = new Set(receipt.activityIds);
+  const consumptionIds = new Set(receipt.consumptionIds);
+  const notificationIds = new Set(receipt.notificationIds);
+
+  const activities = bucket.activities.filter(
+    entry => !(
+      entry &&
+      String(entry.targetId || "").trim() === itemId &&
+      activityIds.has(String(entry.id || "").trim())
+    )
+  );
+
+  let consumptionHistory = bucket.consumptionHistory.filter(
+    entry => !(
+      entry &&
+      String(entry.itemId || "").trim() === itemId &&
+      consumptionIds.has(String(entry.id || "").trim())
+    )
+  );
+
+  const notifications = bucket.notifications.filter(
+    entry => !(
+      entry &&
+      entry.action === "rate_content" &&
+      String(entry.itemId || "").trim() === itemId &&
+      notificationIds.has(String(entry.id || "").trim())
+    )
+  );
+
+  const removed = {
+    activities: bucket.activities.length - activities.length,
+    consumption: bucket.consumptionHistory.length - consumptionHistory.length,
+    notifications: bucket.notifications.length - notifications.length
+  };
+
+  if (receipt.readingUndo) {
+    const restoredHistory = _restoreAbsoluteBookHistory(
+      bucket.consumptionHistory,
+      itemId,
+      receipt.readingUndo
+    );
+
+    if (!restoredHistory) return null;
+
+    consumptionHistory = restoredHistory;
+  }
+
+  // Todas las comprobaciones terminan antes de modificar el bucket.
+  bucket.library[idx] = restored;
+  bucket.activities = activities;
+  bucket.consumptionHistory = consumptionHistory;
+  bucket.notifications = notifications;
+
+  return {
+    item: restored,
+    removed
+  };
+}
+
+app.post("/api/library/:id/undo", _requireAuth, (req, res) => {
+  res.set("Cache-Control", "no-store");
+
+  const itemId = String(req.params.id || "").trim();
+  const token = req.body?.token;
+
+  const conflict = () =>
+    res.status(409).json({
+      error: "undo_unavailable"
+    });
+
+  if (
+    !itemId ||
+    typeof token !== "string" ||
+    !/^[a-f0-9]{64}$/.test(token)
+  ) {
+    return conflict();
+  }
+
+  const db = _readDb();
+  const bucket = _getUserBucket(db, req.session.userId);
+
+  const current = bucket.library.find(
+    item => String(item?.id || "") === itemId
+  );
+
+  const record = _libraryUndoReceiptStore.lookup(
+    token,
+    req.session.userId,
+    itemId,
+    current
+  );
+
+  if (!record) return conflict();
+
+  const result = _restoreLibraryUndoOperation(
+    bucket,
+    itemId,
+    record
+  );
+
+  if (!result) return conflict();
+
+  // Una unica escritura atomica. No consumir el token si falla.
+  _writeDb(db);
+
+  _libraryUndoReceiptStore.consume(token);
+
+  return res.json({
+    ok: true,
+    item: result.item,
+    removed: result.removed
+  });
 });
 
 // ===== STATIC (sirve únicamente el frontend público) =====

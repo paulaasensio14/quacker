@@ -149,7 +149,44 @@ test("DS-06.2 runtime: identificadores de Continuar", () => {
     /data-id="\$\{_escapeHomeAttribute\(itemId\)\}"/g
   ) || [];
 
-  assert.equal(matches.length, 2);
+  // DS-09: tarjeta, editor de progreso y avance rapido.
+  assert.equal(matches.length, 3);
+
+  const allIds = homeCards.match(
+    /\bdata-id\s*=/g
+  ) || [];
+
+  assert.equal(
+    allIds.length,
+    matches.length,
+    "Todos los identificadores deben estar escapados"
+  );
+
+  for (const [tag, css] of [
+    ["article", "cw-card"],
+    ["button", "cw-register-btn"],
+    ["button", "cw-tick-btn"]
+  ]) {
+    const tags = homeCards.match(
+      new RegExp(`<${tag}\\b[^>]*>`, "g")
+    ) || [];
+
+    const protectedElements = tags.filter(
+      markup =>
+        new RegExp(
+          'class="[^"]*\\b' + css + '\\b'
+        ).test(markup) &&
+        markup.includes(
+          'data-id="${_escapeHomeAttribute(itemId)}"'
+        )
+    );
+
+    assert.equal(
+      protectedElements.length,
+      1,
+      `${css}: identificador escapado obligatorio`
+    );
+  }
 
   assert.match(
     homeCards,

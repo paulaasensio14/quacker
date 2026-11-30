@@ -93,6 +93,60 @@ function getWeekdayLabelEs(date = new Date()) {
   return dias[date.getDay()];
 }
 
+// HOME-01: fecha y saludo segun hora local e idioma activo.
+function updateHomeGreeting(date = new Date()) {
+  const lang = window.I18n?.getLang?.() === "en" ? "en" : "es";
+  const welcomeDayLabel = $("#welcomeDayLabel");
+  const greeting = $("#welcomeGreeting");
+  const hour = date.getHours();
+  const key = hour >= 6 && hour < 12
+    ? "home_greeting_morning"
+    : hour >= 12 && hour < 20
+      ? "home_greeting_afternoon"
+      : "home_greeting_evening";
+
+  if (welcomeDayLabel) {
+    welcomeDayLabel.textContent = new Intl.DateTimeFormat(
+      lang === "en" ? "en-GB" : "es-ES",
+      { weekday: "long", day: "numeric", month: "long", year: "numeric" }
+    ).format(date);
+  }
+  if (greeting) {
+    greeting.setAttribute("data-i18n", key);
+    greeting.textContent = window.I18n.t(key);
+  }
+}
+
+// Utiliza la misma cuenta real que las metricas; nunca deduce cero de una carga.
+function updateHomeGreetingSummary(stats) {
+  const subtitleEl = $("#welcomeSubtitle");
+  const welcomeInProgress = $("#welcomeInProgress");
+  const validCount = value => Number.isSafeInteger(value) && value >= 0;
+  const count = stats?.inProgressCount;
+  const completed = stats?.completedToday;
+  if (welcomeInProgress) {
+    welcomeInProgress.textContent = validCount(count) ? String(count) : "";
+  }
+  if (!subtitleEl) return;
+  subtitleEl.textContent = "";
+  if (!validCount(count)) return;
+
+  const t = key => window.I18n.t(key);
+  const completion = validCount(completed) && completed > 0
+    ? t(completed === 1 ? "home_greeting_completed_single" : "home_greeting_completed_plural")
+        .replace("{count}", String(completed))
+    : "";
+  if (count === 0) {
+    subtitleEl.textContent = completion || t("home_welcome_subtitle_empty");
+    return;
+  }
+  // HTML procede exclusivamente de traducciones incluidas en el codigo.
+  // El unico valor interpolado es un entero no negativo validado.
+  subtitleEl.innerHTML = t(count === 1 ? "home_welcome_subtitle_single" : "home_welcome_subtitle_plural")
+    .replace("{count}", String(count));
+  if (completion) subtitleEl.append(". " + completion);
+}
+
 // Icono del botón de última actividad para cuentas sin progreso.
 function getCheckIconSvg() {
   return `
@@ -105,7 +159,104 @@ function getCheckIconSvg() {
   `;
 }
 
+
+// Navegacion accesible de Ultima actividad.
+// Los listeners consultan siempre los datos de la tarjeta actual.
+function updateLastActivityNavigation(activity) {
+  const card = document.querySelector(".last-activity-card");
+  const openBtn = document.getElementById(
+    "btnOpenLastActivityLibrary"
+  );
+
+  const itemId = _normalizeHomeItemId(activity?.id);
+  const title = String(activity?.title ?? "").trim();
+
+  if (openBtn) {
+    openBtn.disabled = !itemId || !card;
+  }
+
+  if (!card) return;
+
+  card.classList.toggle("is-clickable", Boolean(itemId));
+  card.classList.toggle("is-empty", !itemId);
+
+  // La tarjeta deja de ser un boton que contiene otro boton.
+  card.removeAttribute("role");
+  card.removeAttribute("tabindex");
+  card.removeAttribute("aria-label");
+
+  card.dataset.itemId = itemId;
+  card.dataset.itemTitle = itemId ? title : "";
+
+  if (card.__quackerBound) return;
+
+  const goToLibrary = () => {
+    const currentId = _normalizeHomeItemId(card.dataset.itemId);
+    const currentTitle = String(
+      card.dataset.itemTitle ?? ""
+    ).trim();
+
+    if (!currentId) return;
+
+    if (window.Router && typeof window.Router.showView === "function") {
+      window.Router.showView("library");
+    } else {
+      document.querySelector(
+        '.nav-item-btn[data-view="library"]'
+      )?.click();
+    }
+
+    window.setTimeout(() => {
+      if (window.LibraryUI &&
+          typeof window.LibraryUI.setSearchTerm === "function") {
+        window.LibraryUI.setSearchTerm(currentTitle);
+      } else {
+        const global = document.getElementById("globalSearch");
+        if (global) global.value = currentTitle;
+      }
+
+      const target = Array.from(
+        document.querySelectorAll(".lib-card[data-id]")
+      ).find(node => (
+        _normalizeHomeItemId(node.dataset.id) === currentId
+      ));
+
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.classList.add("is-highlight");
+
+        window.setTimeout(
+          () => target.classList.remove("is-highlight"),
+          900
+        );
+      }
+    }, 60);
+  };
+
+  card.addEventListener("click", event => {
+    const button = event.target?.closest?.("button");
+
+    // El boton de progreso y otros controles no navegan.
+    if (button && button.id !== "btnOpenLastActivityLibrary") {
+      return;
+    }
+
+    if (button?.disabled) return;
+
+    goToLibrary();
+  });
+
+  // El boton nativo genera click con Enter y Espacio.
+  // No se interceptan las teclas de otros controles.
+  card.__quackerBound = true;
+}
+
 function setHomeDashboardLoading(isLoading) {
+  if (isLoading) {
+    updateLastActivityNavigation(null);
+    updateHomeGreeting();
+    updateHomeGreetingSummary(null);
+  }
   const t = window.I18n?.t?.bind(window.I18n) || ((key) => key);
   const homeView = document.getElementById("view-home");
   if (homeView) {
@@ -137,7 +288,6 @@ function setHomeDashboardLoading(isLoading) {
     ["#metricWeeklyTime", t("home_loading")],
     ["#metricInProgress", "…"],
     ["#metricCompletedYear", "…"],
-    ["#metricStreak", "…"],
     ["#lastActivityTitle", t("home_last_activity_loading_title")],
     ["#lastActivityMeta", t("home_last_activity_loading_text")],
     ["#lastActivityTime", ""],
@@ -165,11 +315,13 @@ function setHomeDashboardError(hasError) {
   if (errorState) errorState.hidden = !hasError;
   if (!hasError) return;
 
+  updateLastActivityNavigation(null);
+  updateHomeGreetingSummary(null);
+
   const metricTargets = [
     "#metricWeeklyTime",
     "#metricInProgress",
-    "#metricCompletedYear",
-    "#metricStreak"
+    "#metricCompletedYear"
   ];
 
   metricTargets.forEach((selector) => {
@@ -228,9 +380,1564 @@ function _escapeHomeAttribute(value) {
     .replace(/>/g, "&gt;");
 }
 
+// HOME-04C: panel semanal de consumo real.
+// HOME-06B: novedades personalizadas desde Biblioteca.
+// HOME-08: historial compacto, sin actividad sintetica.
+let homeRecentActivityGeneration = 0;
+
+function selectHomeRecentActivity(data) {
+  if (!Array.isArray(data?.activities)) {
+    throw new TypeError("invalid_home_recent_activity");
+  }
+
+  const seen = new Set();
+  const rows = [];
+
+  for (const entry of data.activities) {
+    if (
+      !entry ||
+      typeof entry.id !== "string" ||
+      !entry.id.trim() ||
+      typeof entry.itemTitle !== "string" ||
+      !entry.itemTitle.trim() ||
+      !["progress", "completed"].includes(entry.type) ||
+      !["serie", "pelicula", "book", "game"]
+        .includes(entry.contentType) ||
+      typeof entry.createdAt !== "string" ||
+      !Number.isFinite(new Date(entry.createdAt).getTime())
+    ) {
+      continue;
+    }
+
+    if (seen.has(entry.id)) continue;
+
+    seen.add(entry.id);
+    rows.push(entry);
+  }
+
+  return rows
+    .sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() -
+        new Date(a.createdAt).getTime() ||
+        a.id.localeCompare(b.id)
+    )
+    .slice(0, 4);
+}
+
+function formatHomeRecentActivityTime(
+  timestamp,
+  locale,
+  now = new Date()
+) {
+  const date = new Date(timestamp);
+  const elapsed = now.getTime() - date.getTime();
+
+  if (
+    !Number.isFinite(elapsed) ||
+    elapsed < 0
+  ) {
+    return "—";
+  }
+
+  const formatter = new Intl.RelativeTimeFormat(
+    locale,
+    { numeric: "auto" }
+  );
+
+  const minutes = Math.floor(elapsed / 60000);
+
+  if (minutes < 60) {
+    return formatter.format(-minutes, "minute");
+  }
+
+  const hours = Math.floor(elapsed / 3600000);
+
+  if (hours < 24) {
+    return formatter.format(-hours, "hour");
+  }
+
+  const days = Math.floor(elapsed / 86400000);
+
+  if (days < 7) {
+    return formatter.format(-days, "day");
+  }
+
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  }).format(date);
+}
+
+function createHomeRecentActivityRow(
+  templateRow,
+  entry,
+  locale,
+  now = new Date()
+) {
+  const row = templateRow.cloneNode(true);
+  const t = key => window.I18n.t(key);
+
+  row.dataset.contentType = entry.contentType;
+
+  const icon = row.querySelector(
+    "[data-ds09-activity-icon]"
+  );
+
+  const title = row.querySelector(
+    "[data-ds09-activity-title]"
+  );
+
+  const meta = row.querySelector(
+    "[data-ds09-activity-meta]"
+  );
+
+  const time = row.querySelector(
+    "[data-ds09-activity-time]"
+  );
+
+  const marker = document.createElement("span");
+
+  marker.className = "ds09-activity-type-marker";
+
+  const labels = {
+    serie: "TV",
+    pelicula: "P",
+    book: "L",
+    game: "J"
+  };
+
+  const englishLabels = {
+    serie: "TV",
+    pelicula: "M",
+    book: "B",
+    game: "G"
+  };
+
+  marker.textContent = (
+    locale === "en-GB" ? englishLabels : labels
+  )[entry.contentType];
+
+  icon.replaceChildren(marker);
+
+  title.textContent = entry.itemTitle;
+
+  const parts = [
+    t(
+      entry.type === "completed"
+        ? "home_last_activity_button_completed"
+        : "home_recent_progress"
+    )
+  ];
+
+  if (
+    entry.contentType === "serie" &&
+    Number.isSafeInteger(entry.season) &&
+    entry.season > 0 &&
+    Number.isSafeInteger(entry.episode) &&
+    entry.episode > 0
+  ) {
+    parts.push(
+      t("home_news_episode")
+        .replace("{season}", String(entry.season))
+        .replace("{episode}", String(entry.episode))
+    );
+  } else if (
+    typeof entry.progress === "number" &&
+    Number.isFinite(entry.progress) &&
+    entry.progress >= 0 &&
+    entry.progress <= 100
+  ) {
+    parts.push(
+      new Intl.NumberFormat(locale, {
+        maximumFractionDigits: 1
+      }).format(entry.progress) + "%"
+    );
+  }
+
+  meta.textContent = parts.join(" · ");
+
+  time.textContent = formatHomeRecentActivityTime(
+    entry.createdAt,
+    locale,
+    now
+  );
+
+  time.title = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short"
+  }).format(new Date(entry.createdAt));
+
+  return row;
+}
+
+function ensureHomeRecentActivityPanel() {
+  const mount = document.getElementById(
+    "ds09HomeRecentActivityMount"
+  );
+
+  const template = document.getElementById(
+    "ds09HomeRecentActivityTemplate"
+  );
+
+  if (!mount || !template?.content) return null;
+
+  const templateRow = template.content.querySelector(
+    ".ds09-social-row"
+  );
+
+  if (!templateRow) return null;
+
+  let panel = mount.querySelector(".ds09-social-panel");
+
+  if (!panel) {
+    const fragment = template.content.cloneNode(true);
+
+    panel = fragment.querySelector(".ds09-social-panel");
+
+    const list = panel?.querySelector(".ds09-social-list");
+
+    const action = panel?.querySelector(
+      "[data-ds09-activity-action]"
+    );
+
+    if (!panel || !list || !action) return null;
+
+    list.replaceChildren();
+
+    const button = document.createElement("button");
+
+    button.type = "button";
+    button.className =
+      "ds09-social-action ds09-activity-view-all";
+
+    button.addEventListener("click", () => {
+      __openActivityModal();
+    });
+
+    action.replaceWith(button);
+
+    const feedback = document.createElement("p");
+
+    feedback.className = "ds09-activity-feedback";
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+    feedback.setAttribute("tabindex", "-1");
+
+    const retry = document.createElement("button");
+
+    retry.type = "button";
+    retry.className = "ds09-activity-retry";
+    retry.hidden = true;
+
+    retry.addEventListener("click", () => {
+      void refreshHomeRecentActivity();
+    });
+
+    panel.append(feedback, retry);
+    mount.replaceChildren(fragment);
+  }
+
+  mount.hidden = false;
+
+  return {
+    panel,
+    templateRow,
+    list: panel.querySelector(".ds09-social-list"),
+    button: panel.querySelector(".ds09-activity-view-all"),
+    feedback: panel.querySelector(".ds09-activity-feedback"),
+    retry: panel.querySelector(".ds09-activity-retry")
+  };
+}
+
+function renderHomeRecentActivity(data, state = "ready") {
+  const elements = ensureHomeRecentActivityPanel();
+
+  if (!elements) return;
+
+  const {
+    panel,
+    templateRow,
+    list,
+    button,
+    feedback,
+    retry
+  } = elements;
+
+  const t = key => window.I18n.t(key);
+
+  const locale = window.I18n?.getLang?.() === "en"
+    ? "en-GB"
+    : "es-ES";
+
+  panel.querySelector("h3").textContent =
+    t("home_ds09_recent_activity_title");
+
+  button.textContent = t("home_recent_view_all");
+
+  button.setAttribute(
+    "aria-label",
+    t("home_last_activity_view_all")
+  );
+
+  retry.textContent = t("home_activity_error_cta");
+
+  let rows = [];
+
+  if (state === "ready") {
+    try {
+      rows = selectHomeRecentActivity(data);
+    } catch (_) {
+      state = "error";
+    }
+  }
+
+  const fragment = document.createDocumentFragment();
+
+  const now = new Date();
+
+  if (state === "ready") {
+    for (const entry of rows) {
+      fragment.append(
+        createHomeRecentActivityRow(
+          templateRow,
+          entry,
+          locale,
+          now
+        )
+      );
+    }
+  }
+
+  const hadFocus = document.activeElement === retry;
+
+  panel.setAttribute(
+    "aria-busy",
+    state === "loading" ? "true" : "false"
+  );
+
+  list.replaceChildren(fragment);
+  list.hidden = rows.length === 0;
+
+  retry.hidden = state !== "error";
+
+  if (state === "loading") {
+    feedback.textContent = t("home_loading");
+  } else if (state === "error") {
+    feedback.textContent = t("home_activity_error_title");
+  } else if (!rows.length) {
+    feedback.textContent = t("home_activity_empty_text");
+  } else {
+    feedback.textContent = "";
+  }
+
+  if (hadFocus) {
+    button.focus({ preventScroll: true });
+  }
+}
+
+async function refreshHomeRecentActivity() {
+  if (
+    !document.getElementById(
+      "ds09HomeRecentActivityMount"
+    )
+  ) {
+    return;
+  }
+
+  const generation = ++homeRecentActivityGeneration;
+
+  renderHomeRecentActivity(null, "loading");
+
+  try {
+    const data = await ApiClient.getHomeRecentActivity();
+
+    if (generation !== homeRecentActivityGeneration) return;
+
+    renderHomeRecentActivity(data);
+  } catch (_) {
+    if (generation !== homeRecentActivityGeneration) return;
+
+    renderHomeRecentActivity(null, "error");
+  }
+}
+
+// HOME-07B: recomendaciones pendientes reales.
+let homeRecommendationsGeneration = 0;
+
+const homeRecommendationActions = new Set();
+
+function selectHomeRecommendations(data) {
+  if (
+    !data ||
+    typeof data.supported !== "boolean" ||
+    !Array.isArray(data.recommendations)
+  ) {
+    throw new TypeError("invalid_home_recommendations");
+  }
+
+  if (!data.supported) {
+    return {
+      supported: false,
+      rows: [],
+      total: 0
+    };
+  }
+
+  const seen = new Set();
+  const entries = [];
+
+  for (const entry of data.recommendations) {
+    if (
+      !entry ||
+      typeof entry.id !== "string" ||
+      !entry.id.trim() ||
+      typeof entry.title !== "string" ||
+      !entry.title.trim() ||
+      typeof entry.sender?.username !== "string" ||
+      !entry.sender.username.trim() ||
+      !["serie", "pelicula", "book", "game"]
+        .includes(entry.contentType) ||
+      typeof entry.createdAt !== "string" ||
+      !Number.isFinite(new Date(entry.createdAt).getTime())
+    ) {
+      continue;
+    }
+
+    const id = entry.id.trim();
+
+    if (seen.has(id)) continue;
+
+    seen.add(id);
+
+    entries.push({
+      ...entry,
+      id
+    });
+  }
+
+  entries.sort(
+    (a, b) =>
+      new Date(b.createdAt).getTime() -
+      new Date(a.createdAt).getTime() ||
+      a.id.localeCompare(b.id)
+  );
+
+  return {
+    supported: true,
+    rows: entries.slice(0, 3),
+    total: entries.length
+  };
+}
+
+async function addHomeRecommendation(id, button) {
+  if (
+    typeof id !== "string" ||
+    !id.trim() ||
+    !button ||
+    button.disabled ||
+    homeRecommendationActions.has(id)
+  ) {
+    return false;
+  }
+
+  homeRecommendationActions.add(id);
+  button.disabled = true;
+
+  const t = key => window.I18n.t(key);
+
+  let success = false;
+
+  try {
+    const result = await ApiClient.resolveRecommendation(
+      id,
+      "added"
+    );
+
+    if (
+      result?.recommendation?.id !== id ||
+      result.recommendation.status !== "added" ||
+      !result.item?.id
+    ) {
+      throw new Error("invalid_recommendation_result");
+    }
+
+    success = true;
+
+    window.toast?.({
+      title: t("home_rec_added"),
+      type: "success"
+    });
+  } catch (_) {
+    window.toast?.({
+      title: t("home_rec_add_error"),
+      type: "error"
+    });
+  } finally {
+    homeRecommendationActions.delete(id);
+    button.disabled = false;
+
+    // El servidor es la fuente de verdad.
+    // Tambien refrescar ante un 404, conflicto o bloqueo.
+    if (
+      document.querySelector("#view-home")
+        ?.classList.contains("is-active")
+    ) {
+      await refreshHomeRecommendations();
+    }
+  }
+
+  return success;
+}
+
+function createHomeRecommendationRow(templateRow, entry) {
+  const row = templateRow.cloneNode(true);
+
+  const t = key => window.I18n.t(key);
+
+  const cover = row.querySelector("[data-ds09-rec-avatar]");
+  const sender = row.querySelector("[data-ds09-rec-sender]");
+  const title = row.querySelector("[data-ds09-rec-title]");
+  const message = row.querySelector("[data-ds09-rec-message]");
+  const action = row.querySelector("[data-ds09-rec-action]");
+
+  const senderName =
+    typeof entry.sender.name === "string" &&
+    entry.sender.name.trim()
+      ? entry.sender.name.trim()
+      : `@${entry.sender.username}`;
+
+  sender.textContent = t("home_rec_from")
+    .replace("{name}", () => senderName);
+
+  title.textContent = entry.title;
+
+  message.textContent = typeof entry.message === "string"
+    ? entry.message
+    : "";
+
+  message.hidden = !message.textContent.trim();
+
+  function showFallback() {
+    const fallback = document.createElement("span");
+
+    fallback.className = "ds09-rec-cover-fallback";
+    fallback.textContent =
+      Array.from(entry.title.trim())[0]?.toUpperCase() || "•";
+
+    cover.replaceChildren(fallback);
+  }
+
+  const coverUrl = _normalizeHomeCoverUrl(entry.cover);
+
+  if (coverUrl) {
+    const image = document.createElement("img");
+
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+
+    image.addEventListener(
+      "error",
+      showFallback,
+      { once: true }
+    );
+
+    image.src = coverUrl;
+
+    cover.replaceChildren(image);
+  } else {
+    showFallback();
+  }
+
+  const button = document.createElement("button");
+
+  button.type = "button";
+  button.className = "ds09-social-action ds09-rec-add-button";
+
+  button.setAttribute("data-ds09-rec-action", "");
+
+  button.textContent = t("home_rec_add");
+
+  button.setAttribute(
+    "aria-label",
+    `${t("home_rec_add")}: ${entry.title}`
+  );
+
+  button.disabled = homeRecommendationActions.has(entry.id);
+
+  button.addEventListener("click", () => {
+    void addHomeRecommendation(entry.id, button);
+  });
+
+  action.replaceWith(button);
+
+  return row;
+}
+
+function ensureHomeRecommendationsPanel() {
+  const mount = document.getElementById(
+    "ds09HomeRecommendationsMount"
+  );
+
+  const template = document.getElementById(
+    "ds09HomeRecommendationsTemplate"
+  );
+
+  if (!mount || !template?.content) return null;
+
+  const templateRow = template.content.querySelector(
+    ".ds09-social-row"
+  );
+
+  if (!templateRow) return null;
+
+  let panel = mount.querySelector(".ds09-social-panel");
+
+  if (!panel) {
+    const fragment = template.content.cloneNode(true);
+
+    panel = fragment.querySelector(".ds09-social-panel");
+
+    const list = panel?.querySelector(".ds09-social-list");
+
+    if (!panel || !list) return null;
+
+    list.replaceChildren();
+
+    const feedback = document.createElement("p");
+
+    feedback.className = "ds09-rec-feedback";
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+    feedback.setAttribute("tabindex", "-1");
+
+    const retry = document.createElement("button");
+
+    retry.type = "button";
+    retry.className = "ds09-rec-retry";
+    retry.hidden = true;
+
+    retry.addEventListener("click", () => {
+      void refreshHomeRecommendations();
+    });
+
+    panel.append(feedback, retry);
+
+    mount.replaceChildren(fragment);
+  }
+
+  mount.hidden = false;
+
+  return {
+    panel,
+    templateRow,
+    list: panel.querySelector(".ds09-social-list"),
+    feedback: panel.querySelector(".ds09-rec-feedback"),
+    retry: panel.querySelector(".ds09-rec-retry")
+  };
+}
+
+function renderHomeRecommendations(data, state = "ready") {
+  const elements = ensureHomeRecommendationsPanel();
+
+  if (!elements) return;
+
+  const {
+    panel,
+    templateRow,
+    list,
+    feedback,
+    retry
+  } = elements;
+
+  const t = key => window.I18n.t(key);
+
+  panel.querySelector("h3").textContent =
+    t("home_ds09_recommendations_title");
+
+  retry.textContent = t("home_rec_retry");
+
+  let selected = {
+    supported: true,
+    rows: [],
+    total: 0
+  };
+
+  if (state === "ready") {
+    try {
+      selected = selectHomeRecommendations(data);
+    } catch (_) {
+      state = "error";
+    }
+  }
+
+  const hadFocus =
+    list.contains(document.activeElement) ||
+    document.activeElement === retry;
+
+  const fragment = document.createDocumentFragment();
+
+  if (state === "ready" && selected.supported) {
+    for (const entry of selected.rows) {
+      fragment.append(
+        createHomeRecommendationRow(templateRow, entry)
+      );
+    }
+  }
+
+  panel.setAttribute(
+    "aria-busy",
+    state === "loading" ? "true" : "false"
+  );
+
+  list.replaceChildren(fragment);
+  list.hidden = selected.rows.length === 0;
+
+  retry.hidden = state !== "error";
+
+  if (state === "loading") {
+    feedback.textContent = t("home_loading");
+  } else if (state === "error") {
+    feedback.textContent = t("home_rec_error");
+  } else if (!selected.supported) {
+    feedback.textContent = t("home_rec_unsupported");
+  } else if (!selected.rows.length) {
+    feedback.textContent = t("home_rec_empty");
+  } else {
+    feedback.textContent = t("home_rec_count")
+      .replace("{shown}", String(selected.rows.length))
+      .replace("{total}", String(selected.total));
+  }
+
+  if (hadFocus) {
+    feedback.focus({ preventScroll: true });
+  }
+}
+
+async function refreshHomeRecommendations() {
+  if (
+    !document.getElementById(
+      "ds09HomeRecommendationsMount"
+    )
+  ) {
+    return;
+  }
+
+  const generation = ++homeRecommendationsGeneration;
+
+  renderHomeRecommendations(null, "loading");
+
+  try {
+    const data = await ApiClient.getHomeRecommendations();
+
+    if (generation !== homeRecommendationsGeneration) return;
+
+    renderHomeRecommendations(data);
+  } catch (_) {
+    if (generation !== homeRecommendationsGeneration) return;
+
+    renderHomeRecommendations(null, "error");
+  }
+}
+
+let homeSeriesNewsGeneration = 0;
+
+function selectHomeSeriesNewsRows(data) {
+  if (
+    !data ||
+    !Array.isArray(data.upcoming) ||
+    !Array.isArray(data.recent)
+  ) {
+    throw new TypeError("invalid_home_series_news");
+  }
+
+  const seen = new Set();
+
+  function select(rows, kind) {
+    const result = [];
+
+    for (const row of rows) {
+      if (
+        !row ||
+        row.kind !== kind ||
+        row.type !== "serie" ||
+        typeof row.itemId !== "string" ||
+        !row.itemId.trim() ||
+        typeof row.title !== "string" ||
+        !row.title.trim() ||
+        !Number.isSafeInteger(row.season) ||
+        row.season <= 0 ||
+        !Number.isSafeInteger(row.episode) ||
+        row.episode <= 0 ||
+        !Number.isSafeInteger(row.daysUntil) ||
+        typeof row.date !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(row.date)
+      ) {
+        continue;
+      }
+
+      const date = new Date(`${row.date}T00:00:00Z`);
+
+      if (
+        !Number.isFinite(date.getTime()) ||
+        date.toISOString().slice(0, 10) !== row.date ||
+        (kind === "upcoming" &&
+          (row.daysUntil < 0 || row.daysUntil > 30)) ||
+        (kind === "recent" &&
+          (row.daysUntil > 0 || row.daysUntil < -6))
+      ) {
+        continue;
+      }
+
+      const key = JSON.stringify([
+        row.itemId,
+        row.season,
+        row.episode
+      ]);
+
+      if (seen.has(key)) continue;
+
+      seen.add(key);
+      result.push(row);
+    }
+
+    return result;
+  }
+
+  const upcoming = select(data.upcoming, "upcoming");
+  const recent = select(data.recent, "recent");
+
+  return {
+    rows: [
+      ...upcoming.slice(0, 3),
+      ...recent.slice(0, 3)
+    ],
+    total: upcoming.length + recent.length
+  };
+}
+
+function formatHomeSeriesNewsDate(row, locale) {
+  const date = new Date(`${row.date}T00:00:00Z`);
+
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC"
+  }).format(date);
+}
+
+async function openHomeSeriesNewsItem(itemId, button) {
+  if (
+    !itemId ||
+    !button ||
+    button.disabled ||
+    typeof window.LibraryUI?.openDetailByItemId !== "function"
+  ) {
+    return false;
+  }
+
+  button.disabled = true;
+
+  try {
+    const result = await window.LibraryUI.openDetailByItemId(
+      itemId,
+      { triggerEl: button }
+    );
+
+    if (result?.ok !== true) {
+      throw new Error("home_news_detail_unavailable");
+    }
+
+    return true;
+  } catch (_) {
+    window.toast?.({
+      title: window.I18n.t("home_news_open_error"),
+      type: "error"
+    });
+
+    return false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function createHomeSeriesNewsRow(templateRow, entry, locale) {
+  const row = templateRow.cloneNode(true);
+  const t = key => window.I18n.t(key);
+
+  row.dataset.kind = entry.kind;
+
+  const cover = row.querySelector("[data-ds09-update-cover]");
+  const title = row.querySelector("[data-ds09-update-title]");
+  const description = row.querySelector("[data-ds09-update-description]");
+  const date = row.querySelector("[data-ds09-update-date]");
+  const status = row.querySelector("[data-ds09-update-status]");
+  const action = row.querySelector("[data-ds09-update-action]");
+
+  title.textContent = entry.title;
+
+  description.textContent = t("home_news_episode")
+    .replace("{season}", String(entry.season))
+    .replace("{episode}", String(entry.episode));
+
+  date.textContent = formatHomeSeriesNewsDate(entry, locale);
+
+  const statusKey = entry.kind === "recent"
+    ? "home_news_recent"
+    : entry.daysUntil === 0
+      ? "home_news_today"
+      : entry.daysUntil === 1
+        ? "home_news_tomorrow"
+        : "home_news_upcoming";
+
+  status.textContent = t(statusKey);
+
+  function showCoverFallback() {
+    const fallback = document.createElement("span");
+
+    fallback.className = "ds09-update-cover-fallback";
+    fallback.textContent = "TV";
+
+    cover.replaceChildren(fallback);
+  }
+
+  const coverUrl = _normalizeHomeCoverUrl(entry.cover);
+
+  if (coverUrl) {
+    const image = document.createElement("img");
+
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+
+    image.addEventListener(
+      "error",
+      showCoverFallback,
+      { once: true }
+    );
+
+    image.src = coverUrl;
+
+    cover.replaceChildren(image);
+  } else {
+    showCoverFallback();
+  }
+
+  const button = document.createElement("button");
+
+  button.type = "button";
+  button.className = "ds09-update-action";
+
+  button.setAttribute("data-ds09-update-action", "");
+
+  button.textContent = t("home_news_open");
+
+  button.setAttribute(
+    "aria-label",
+    `${t("home_news_open")}: ${entry.title}`
+  );
+
+  button.addEventListener("click", () => {
+    void openHomeSeriesNewsItem(entry.itemId, button);
+  });
+
+  action.replaceWith(button);
+
+  return row;
+}
+
+function ensureHomeSeriesNewsPanel() {
+  const mount = document.getElementById("ds09HomeUpdatesMount");
+  const template = document.getElementById("ds09HomeUpdatesTemplate");
+
+  if (!mount || !template?.content) return null;
+
+  const templateRow = template.content.querySelector(".ds09-update-row");
+
+  if (!templateRow) return null;
+
+  let panel = mount.querySelector(".ds09-updates-panel");
+
+  if (!panel) {
+    const fragment = template.content.cloneNode(true);
+
+    panel = fragment.querySelector(".ds09-updates-panel");
+
+    if (!panel) return null;
+
+    const list = panel.querySelector(".ds09-updates-list");
+
+    if (!list) return null;
+
+    // Retirar la fila vacia del molde.
+    list.replaceChildren();
+
+    const feedback = document.createElement("p");
+
+    feedback.className = "ds09-updates-feedback";
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+    feedback.setAttribute("tabindex", "-1");
+
+    panel.append(feedback);
+    mount.replaceChildren(fragment);
+  }
+
+  mount.hidden = false;
+
+  return {
+    panel,
+    templateRow,
+    list: panel.querySelector(".ds09-updates-list"),
+    feedback: panel.querySelector(".ds09-updates-feedback")
+  };
+}
+
+function renderHomeSeriesNews(data, state = "ready") {
+  const elements = ensureHomeSeriesNewsPanel();
+
+  if (!elements) return;
+
+  const { panel, templateRow, list, feedback } = elements;
+  const t = key => window.I18n.t(key);
+
+  const locale = window.I18n?.getLang?.() === "en"
+    ? "en-GB"
+    : "es-ES";
+
+  panel.querySelector("h3").textContent =
+    t("home_followed_updates_title");
+
+  let selected = { rows: [], total: 0 };
+
+  if (state === "ready") {
+    try {
+      selected = selectHomeSeriesNewsRows(data);
+    } catch (_) {
+      state = "error";
+    }
+  }
+
+  const hadFocus = list.contains(document.activeElement);
+
+  const fragment = document.createDocumentFragment();
+
+  if (state === "ready") {
+    for (const entry of selected.rows) {
+      fragment.append(
+        createHomeSeriesNewsRow(
+          templateRow,
+          entry,
+          locale
+        )
+      );
+    }
+  }
+
+  panel.setAttribute(
+    "aria-busy",
+    state === "loading" ? "true" : "false"
+  );
+
+  list.replaceChildren(fragment);
+  list.hidden = selected.rows.length === 0;
+
+  if (state === "loading") {
+    feedback.textContent = t("home_loading");
+  } else if (state === "error") {
+    feedback.textContent = t("home_news_error");
+  } else if (!selected.rows.length) {
+    feedback.textContent = t("home_news_empty");
+  } else {
+    feedback.textContent = t("home_news_count")
+      .replace("{shown}", String(selected.rows.length))
+      .replace("{total}", String(selected.total));
+  }
+
+  // No perder el foco al actualizar una fila activa.
+  if (hadFocus) {
+    feedback.focus({ preventScroll: true });
+  }
+}
+
+async function refreshHomeSeriesNews() {
+  if (!document.getElementById("ds09HomeUpdatesMount")) return;
+
+  const generation = ++homeSeriesNewsGeneration;
+
+  renderHomeSeriesNews(null, "loading");
+
+  try {
+    const data = await ApiClient.getHomeSeriesNews();
+
+    if (generation !== homeSeriesNewsGeneration) return;
+
+    renderHomeSeriesNews(data, "ready");
+  } catch (_) {
+    if (generation !== homeSeriesNewsGeneration) return;
+
+    renderHomeSeriesNews(null, "error");
+  }
+}
+
+let homeWeeklyMetricsGeneration = 0;
+
+function renderHomeWeeklyMetrics(stats, state = "ready") {
+  const panel = document.getElementById("ds09WeeklyMetrics");
+
+  if (!panel) return;
+
+  const t = key => window.I18n.t(key);
+
+  const locale = window.I18n?.getLang?.() === "en"
+    ? "en-GB"
+    : "es-ES";
+
+  const number = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 2
+  });
+
+  function setText(id, value) {
+    const element = document.getElementById(id);
+
+    if (element) element.textContent = value;
+  }
+
+  function setValue(id, value, hours = false) {
+    const element = document.getElementById(id);
+
+    if (!element) return;
+
+    const valid = hours
+      ? typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= 0
+      : Number.isSafeInteger(value) &&
+        value >= 0;
+
+    element.dataset.unknown = valid ? "false" : "true";
+
+    if (!valid) {
+      element.textContent = state === "loading" ? "…" : "—";
+      return;
+    }
+
+    const formatted =
+      hours && value > 0 && value < 0.01
+        ? `< ${number.format(0.01)}`
+        : number.format(value);
+
+    element.textContent = hours
+      ? `${formatted} h`
+      : formatted;
+  }
+
+  let start = null;
+  let end = null;
+
+  if (state === "ready") {
+    if (
+      !stats ||
+      typeof stats.weekStart !== "string" ||
+      typeof stats.weekEndExclusive !== "string"
+    ) {
+      state = "error";
+    } else {
+      start = new Date(stats.weekStart);
+      end = new Date(stats.weekEndExclusive);
+
+      if (
+        !Number.isFinite(start.getTime()) ||
+        !Number.isFinite(end.getTime()) ||
+        end <= start
+      ) {
+        state = "error";
+      }
+    }
+  }
+
+  panel.setAttribute(
+    "aria-busy",
+    state === "loading" ? "true" : "false"
+  );
+
+  const data = state === "ready" ? stats : null;
+
+  setValue("ds09WeeklyEpisodes", data?.episodesWatched);
+  setValue("ds09WeeklyPages", data?.pagesRead);
+  setValue("ds09WeeklyGames", data?.gameHours, true);
+  setValue("ds09WeeklyMovies", data?.moviesWatched);
+
+  setText("ds09WeeklyPagesNote", "");
+  setText("ds09WeeklyGamesNote", "");
+  setText("ds09WeeklyRange", "");
+
+  if (state === "loading") {
+    setText("ds09WeeklyStatus", t("home_loading"));
+    return;
+  }
+
+  if (state === "error") {
+    setText(
+      "ds09WeeklyStatus",
+      t("home_weekly_error")
+    );
+
+    return;
+  }
+
+  // El extremo final es exclusivo: mostrar el domingo.
+  const lastDay = new Date(end.getTime());
+
+  lastDay.setDate(lastDay.getDate() - 1);
+
+  const dateFormat = new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  });
+
+  const range = typeof dateFormat.formatRange === "function"
+    ? dateFormat.formatRange(start, lastDay)
+    : `${dateFormat.format(start)} – ${dateFormat.format(lastDay)}`;
+
+  setText("ds09WeeklyRange", range);
+
+  if (
+    !Number.isSafeInteger(data.pagesRead) ||
+    data.pagesRead < 0
+  ) {
+    setText(
+      "ds09WeeklyPagesNote",
+      t("home_weekly_pages_unknown")
+    );
+  }
+
+  if (
+    typeof data.gameHours !== "number" ||
+    !Number.isFinite(data.gameHours) ||
+    data.gameHours < 0
+  ) {
+    setText(
+      "ds09WeeklyGamesNote",
+      t("home_weekly_games_unknown")
+    );
+  }
+
+  setText(
+    "ds09WeeklyStatus",
+    t("home_weekly_recorded_note")
+  );
+}
+
+async function refreshHomeWeeklyMetrics() {
+  if (!document.getElementById("ds09WeeklyMetrics")) return;
+
+  const generation = ++homeWeeklyMetricsGeneration;
+
+  renderHomeWeeklyMetrics(null, "loading");
+
+  try {
+    const stats = await ApiClient.getHomeWeeklyConsumptionStats();
+
+    if (generation !== homeWeeklyMetricsGeneration) return;
+
+    renderHomeWeeklyMetrics(stats, "ready");
+  } catch (_) {
+    if (generation !== homeWeeklyMetricsGeneration) return;
+
+    renderHomeWeeklyMetrics(null, "error");
+  }
+}
+
+// HOME-05C: calendario y rachas desde el motor compartido.
+let homeConsistencyGeneration = 0;
+
+function validateHomeConsistencyStats(stats) {
+  if (
+    !stats ||
+    !Number.isSafeInteger(stats.currentStreak) ||
+    stats.currentStreak < 0 ||
+    !Number.isSafeInteger(stats.longestStreak) ||
+    stats.longestStreak < stats.currentStreak ||
+    !Array.isArray(stats.days) ||
+    stats.days.length !== 7
+  ) {
+    return false;
+  }
+
+  let previous = null;
+  let todayIndex = -1;
+
+  for (let index = 0; index < 7; index++) {
+    const day = stats.days[index];
+
+    if (
+      !day ||
+      typeof day.date !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(day.date) ||
+      typeof day.active !== "boolean" ||
+      typeof day.today !== "boolean" ||
+      typeof day.future !== "boolean" ||
+      (day.active && day.future)
+    ) {
+      return false;
+    }
+
+    const date = new Date(`${day.date}T00:00:00Z`);
+    const time = date.getTime();
+
+    if (
+      !Number.isFinite(time) ||
+      date.toISOString().slice(0, 10) !== day.date ||
+      (index === 0 && date.getUTCDay() !== 1) ||
+      (previous !== null && time - previous !== 86400000)
+    ) {
+      return false;
+    }
+
+    previous = time;
+
+    if (day.today) {
+      if (todayIndex !== -1 || day.future) return false;
+      todayIndex = index;
+    }
+  }
+
+  if (todayIndex === -1) return false;
+
+  if (stats.days.some(
+    (day, index) => day.future !== (index > todayIndex)
+  )) {
+    return false;
+  }
+
+  return (
+    stats.weekStart === stats.days[0].date &&
+    stats.weekEnd === stats.days[6].date &&
+    stats.activeDaysThisWeek ===
+      stats.days.filter(day => day.active).length &&
+    (stats.currentStreak > 0) === stats.days[todayIndex].active
+  );
+}
+
+function renderHomeConsistencyPanel(stats, state = "ready") {
+  const panel = document.getElementById("ds09ConsistencyPanel");
+
+  if (!panel) return;
+
+  const t = key => window.I18n.t(key);
+
+  const locale = window.I18n?.getLang?.() === "en"
+    ? "en-GB"
+    : "es-ES";
+
+  if (state === "ready" && !validateHomeConsistencyStats(stats)) {
+    state = "error";
+  }
+
+  const ready = state === "ready";
+
+  function setText(id, value) {
+    const element = document.getElementById(id);
+
+    if (element) element.textContent = value;
+  }
+
+  function dayCount(value) {
+    const formatted = new Intl.NumberFormat(locale).format(value);
+
+    return `${formatted} ${t(
+      value === 1 ? "home_day_singular" : "home_day_plural"
+    )}`;
+  }
+
+  const placeholder = state === "loading" ? "…" : "—";
+
+  const current = ready
+    ? dayCount(stats.currentStreak)
+    : placeholder;
+
+  const record = ready
+    ? dayCount(stats.longestStreak)
+    : placeholder;
+
+  panel.setAttribute(
+    "aria-busy",
+    state === "loading" ? "true" : "false"
+  );
+
+  setText("ds09ConsistencyCurrent", current);
+  setText("ds09ConsistencyRecord", record);
+  setText("ds09ConsistencyRange", "");
+
+  // Evitar cifras distintas entre el saludo y el nuevo panel.
+  setText("metricStreak", current);
+
+  const chip = document.getElementById("welcomeStreakChip");
+
+  if (chip) {
+    const visible = ready && stats.currentStreak >= 3;
+
+    chip.classList.toggle("is-hidden", !visible);
+
+    chip.classList.toggle(
+      "is-warm",
+      visible && stats.currentStreak < 7
+    );
+
+    chip.classList.toggle(
+      "is-hot",
+      visible && stats.currentStreak >= 7
+    );
+
+    chip.textContent = visible
+      ? `${t("home_streak_label")}: ${current}`
+      : "";
+
+    chip.dataset.prevStreak = ready
+      ? String(stats.currentStreak)
+      : "0";
+  }
+
+  const fullDate = new Intl.DateTimeFormat(locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC"
+  });
+
+  const shortDay = new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    timeZone: "UTC"
+  });
+
+  for (let index = 0; index < 7; index++) {
+    const element = document.getElementById(
+      `ds09ConsistencyDay${index}`
+    );
+
+    if (!element) continue;
+
+    element.removeAttribute("aria-current");
+
+    if (!ready) {
+      element.dataset.state = "unknown";
+
+      setText(`ds09ConsistencyWeekday${index}`, "—");
+      setText(`ds09ConsistencyMarker${index}`, placeholder);
+      setText(`ds09ConsistencyLabel${index}`, "");
+
+      continue;
+    }
+
+    const day = stats.days[index];
+
+    const date = new Date(`${day.date}T00:00:00Z`);
+
+    const status = day.active
+      ? "active"
+      : day.future
+        ? "future"
+        : "inactive";
+
+    element.dataset.state = status;
+
+    if (day.today) {
+      element.setAttribute("aria-current", "date");
+    }
+
+    setText(
+      `ds09ConsistencyWeekday${index}`,
+      shortDay.format(date)
+    );
+
+    setText(
+      `ds09ConsistencyMarker${index}`,
+      day.active ? "✓" : String(date.getUTCDate())
+    );
+
+    const accessibleLabel = [
+      fullDate.format(date),
+      t(`home_consistency_${status}`),
+      ...(day.today ? [t("home_today")] : [])
+    ].join(", ");
+
+    setText(
+      `ds09ConsistencyLabel${index}`,
+      accessibleLabel
+    );
+  }
+
+  if (!ready) {
+    setText(
+      "ds09ConsistencyStatus",
+      t(state === "loading"
+        ? "home_loading"
+        : "home_consistency_error")
+    );
+
+    return;
+  }
+
+  const rangeFormatter = new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC"
+  });
+
+  const start = new Date(`${stats.weekStart}T00:00:00Z`);
+  const end = new Date(`${stats.weekEnd}T00:00:00Z`);
+
+  setText(
+    "ds09ConsistencyRange",
+    typeof rangeFormatter.formatRange === "function"
+      ? rangeFormatter.formatRange(start, end)
+      : `${rangeFormatter.format(start)} – ${rangeFormatter.format(end)}`
+  );
+
+  setText(
+    "ds09ConsistencyStatus",
+    t("home_consistency_week_count")
+      .replace("{count}", String(stats.activeDaysThisWeek))
+  );
+}
+
+async function refreshHomeConsistencyPanel() {
+  if (!document.getElementById("ds09ConsistencyPanel")) return;
+
+  const generation = ++homeConsistencyGeneration;
+
+  renderHomeConsistencyPanel(null, "loading");
+
+  try {
+    const stats = await ApiClient.getHomeConsistencyStats();
+
+    if (generation !== homeConsistencyGeneration) return;
+
+    renderHomeConsistencyPanel(stats);
+  } catch (_) {
+    if (generation !== homeConsistencyGeneration) return;
+
+    renderHomeConsistencyPanel(null, "error");
+  }
+}
+
 async function renderHomeDashboard() {
   setHomeDashboardError(false);
   setHomeDashboardLoading(true);
+
+  // Carga paralela, independiente del resumen anterior.
+  const weeklyMetricsTask = refreshHomeWeeklyMetrics();
+  const consistencyTask = refreshHomeConsistencyPanel();
+  const seriesNewsTask = refreshHomeSeriesNews();
+  const recommendationsTask = refreshHomeRecommendations();
+  const recentActivityTask = refreshHomeRecentActivity();
 
   try {
     const [
@@ -242,7 +1949,7 @@ async function renderHomeDashboard() {
       ApiClient.getHomeStats(),
       ApiClient.getLastActivityDetailed(),
       ApiClient.getMonthlyChallenge(),
-      ApiClient.getBacklogItems(4,1)
+      ApiClient.getBacklogItems(6,1)
     ]);
 
     window._lastActivityForButton = lastActivity;
@@ -251,11 +1958,7 @@ async function renderHomeDashboard() {
     const weeklyTimeEl = $("#metricWeeklyTime");
     const inProgressEl = $("#metricInProgress");
     const completedEl = $("#metricCompletedYear");
-    const streakEl = $("#metricStreak");
-    const welcomeStreakChip = $("#welcomeStreakChip");
     const welcomeTodayTimeChip = $("#welcomeTodayTimeChip");
-    const welcomeDayLabel = $("#welcomeDayLabel");
-    const welcomeInProgress = $("#welcomeInProgress");
     const weeklyTodayPill = $("#metricWeeklyTodayPill");
     const completedTodayPill = $("#metricCompletedTodayPill");
 
@@ -284,118 +1987,17 @@ async function renderHomeDashboard() {
         completedTodayPill.textContent = `${window.I18n.t("home_today")}: ${n}`;
       }
 
-      // Racha (UX: si es 0, estado neutro; si >0, animación)
-      {
-        const s = Number(stats?.streakDays ?? 0);
 
-        if (streakEl) {
-          if (s <= 0) {
-            streakEl.textContent = window.I18n.t("common_empty_value");
-          } else {
-            animateNumber(
-              streakEl,
-              s,
-              s === 1
-                ? ` ${window.I18n.t("home_day_singular")}`
-                : ` ${window.I18n.t("home_day_plural")}`
-            );
-          }
-        }
-      }
-
-      // Chips del saludo (racha + hoy)
-      if (welcomeDayLabel) {
-        welcomeDayLabel.textContent = getWeekdayLabelEs(new Date());
-      }
-
-      if (welcomeTodayTimeChip) {
-        const mins = Number(stats?.todayMinutes ?? 0);
-        welcomeTodayTimeChip.textContent = `${window.I18n.t("home_today_label")}: ${formatMinutesLabel(mins)}`;
-      }
-
-      // Saludo (usar la misma fuente de verdad que "Continúa donde lo dejaste")
-      const subtitleEl = $("#welcomeSubtitle");
-
-      // cwAllItems viene de initContinueWatching() y ya usa status calculado por progreso
-      const inProgressRealCount = Array.isArray(cwAllItems)
-        ? cwAllItems.filter((it) => it.status === "in_progress").length
-        : Number(stats?.inProgressCount ?? 0);
-
-      // Número
-      if (welcomeInProgress) welcomeInProgress.textContent = String(inProgressRealCount);
-
-      // Texto coherente (0 / 1 / plural)
-      if (subtitleEl) {
-        if (inProgressRealCount <= 0) {
-          subtitleEl.textContent = window.I18n.t("home_welcome_subtitle_empty");
-        } else if (inProgressRealCount === 1) {
-          subtitleEl.innerHTML = window.I18n.t("home_welcome_subtitle_single");
-        } else {
-          subtitleEl.innerHTML = window.I18n.t("home_welcome_subtitle_plural").replace("{count}", String(inProgressRealCount));
-        }
-      }
     }
 
-      // Chips del saludo
-      if (welcomeStreakChip) {
-        const s = Number(stats?.streakDays ?? 0);
-        const dayKey = s === 1 ? "home_day_singular" : "home_day_plural";
-        const label = `${window.I18n.t("home_streak_label")}: ${s} ${window.I18n.t(dayKey)}`;
-
-        // SVGs (sin emojis)
-        const svgSpark = `
-          <svg class="streak-badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3l1.9 4.6L18.8 9l-3.7 3.2 1.1 4.8L12 14.8 7.8 17l1.1-4.8L5.2 9l4.9-1.4L12 3z"></path>
-          </svg>
-        `;
-        const svgFlame = `
-          <svg class="streak-badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3s1.8 2.1 1.8 4.6c0 1.4-.6 2.4-1.5 3.4-.8.9-1.6 1.9-1.6 3.3a3.3 3.3 0 0 0 6.6 0c0-4.6-5.3-7.1-5.3-11.3z"></path>
-            <path d="M9.7 14.5c-.8.7-1.4 1.7-1.4 3a3.7 3.7 0 0 0 7.4 0c0-1.9-1-3.1-2.2-4.2"></path>
-          </svg>
-        `;
-
-        // clases base
-        welcomeStreakChip.classList.add("streak-badge");
-        welcomeStreakChip.classList.remove("is-warm", "is-hot");
-
-        // ocultar si es menor a 3
-        welcomeStreakChip.classList.toggle("is-hidden", s < 3);
-
-        // contenido + estado visual
-        if (s >= 7) {
-          welcomeStreakChip.classList.add("is-hot");
-          welcomeStreakChip.innerHTML = `${svgFlame}<span>${label}</span>`;
-        } else if (s >= 3) {
-          welcomeStreakChip.classList.add("is-warm");
-          welcomeStreakChip.innerHTML = `${svgSpark}<span>${label}</span>`;
-        } else {
-          welcomeStreakChip.innerHTML = "";
-        }
-
-        // Pop cuando sube la racha (feedback inmediato)
-        const prev = Number(welcomeStreakChip.dataset.prevStreak ?? "0");
-
-        if (s > prev) {
-          welcomeStreakChip.classList.remove("is-pop");
-          void welcomeStreakChip.offsetWidth; // reinicia animación
-          welcomeStreakChip.classList.add("is-pop");
-          setTimeout(() => welcomeStreakChip.classList.remove("is-pop"), 220);
-        }
-
-        welcomeStreakChip.dataset.prevStreak = String(s);
-
-      }
+    updateHomeGreeting();
+    updateHomeGreetingSummary(stats);
 
       if (welcomeTodayTimeChip) {
-        const mins = stats.todayMinutes || 0;
-        welcomeTodayTimeChip.textContent = `${window.I18n.t("home_today_label")}: ${formatMinutesLabel(mins)}`;
-      }
-
-      if (welcomeDayLabel) {
-        welcomeDayLabel.textContent = getWeekdayLabelEs();
+        const mins = stats?.todayMinutes;
+        welcomeTodayTimeChip.textContent = Number.isFinite(mins) && mins >= 0
+          ? `${window.I18n.t("home_today_label")}: ${formatMinutesLabel(mins)}`
+          : "";
       }
 
       // Última actividad
@@ -451,81 +2053,7 @@ async function renderHomeDashboard() {
         }
       }
 
-      // ===== Hacer la card clicable y navegar a Biblioteca =====
-      const card = document.querySelector(".last-activity-card");
-      if (card) {
-        // reset
-        card.classList.remove("is-clickable");
-        card.classList.toggle("is-empty", !hasLast);
-        card.removeAttribute("role");
-        card.removeAttribute("tabindex");
-        card.removeAttribute("aria-label");
-        card.dataset.itemId = "";
-
-        if (hasLast) {
-          const lastActivityItemId = _normalizeHomeItemId(lastActivity.id);
-          card.classList.add("is-clickable");
-          card.setAttribute("role", "button");
-          card.setAttribute("tabindex", "0");
-          card.setAttribute("aria-label", window.I18n.t("home_last_activity_open_library"));
-          card.dataset.itemId = lastActivityItemId;
-
-          const goToLibrary = () => {
-            const itemId = _normalizeHomeItemId(card.dataset.itemId);
-            if (!itemId) return;
-
-            // 1) Cambiar vista
-            if (window.Router && typeof window.Router.showView === "function") {
-              window.Router.showView("library");
-            } else {
-              // fallback: simular click en la sidebar si existe
-              document.querySelector('.nav-item-btn[data-view="library"]')?.click();
-            }
-
-            // 2) Esperar a que la biblioteca renderice y enfocar el item
-            window.setTimeout(() => {
-              // Buscar por título (bueno para filtrar rápido)
-              const title = (lastActivity.title || "").trim();
-              if (window.LibraryUI && typeof window.LibraryUI.setSearchTerm === "function") {
-                window.LibraryUI.setSearchTerm(title);
-              } else {
-                // fallback: si algún día falta LibraryUI
-                const global = document.getElementById("globalSearch");
-                if (global) global.value = title;
-              }
-
-              // 3) Scroll + highlight por id real (si la card existe)
-              const safeItemId = _getHomeSafeItemId(itemId);
-              const target = safeItemId
-                ? document.querySelector(`.lib-card[data-id="${safeItemId}"]`)
-                : null;
-              if (target) {
-                target.scrollIntoView({ behavior: "smooth", block: "center" });
-                target.classList.add("is-highlight");
-                window.setTimeout(() => target.classList.remove("is-highlight"), 900);
-              }
-            }, 60);
-          };
-
-          // Evitar listeners duplicados: guardamos handlers en el propio nodo
-          if (!card.__quackerBound) {
-            card.addEventListener("click", (e) => {
-              // si clicas un botón interno (ej. Progreso hecho), no navegamos
-              if (e.target.closest("button")) return;
-              goToLibrary();
-            });
-
-            card.addEventListener("keydown", (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                goToLibrary();
-              }
-            });
-
-            card.__quackerBound = true;
-          }
-        }
-      }
+      updateLastActivityNavigation(lastActivity);
     }
 
     // Reto mensual
@@ -742,10 +2270,15 @@ async function renderHomeDashboard() {
             }
 
             const pct = Math.max(0, Math.min(100, item.progressPercent || 0));
+            // QA-DS09-06: formato visual, sin redondear el dato.
+            const progressPercentLabel = new Intl.NumberFormat(
+              window.I18n?.getLang?.() === "en" ? "en-US" : "es-ES",
+              { style: "percent", maximumFractionDigits: 1 }
+            ).format((pct < 100 ? Math.min(pct, 99.9) : pct) / 100);
             const progressText =
               pct >= 100
               ? window.I18n.t("home_continue_completed")
-              : `${pct}% · ${item.progressLabel || ""}`;
+              : `${progressPercentLabel} · ${item.progressLabel || ""}`;
 
             const coverUrl = _normalizeHomeCoverUrl(item.cover);
             const coverHtml = coverUrl
@@ -753,30 +2286,30 @@ async function renderHomeDashboard() {
               : "";
 
             return `
-              <article class="backlog-card" data-id="${itemId}" data-type="${item.type || ""}">
+              <article class="backlog-card" data-id="${_escapeHomeAttribute(itemId)}" data-type="${_escapeHomeAttribute(item.type)}">
                 <div class="backlog-card-cover">${coverHtml}</div>
                   <div class="backlog-card-body">
                     <div class="backlog-card-type-row">
                       <span class="backlog-type-chip">
                         ${typeIcon}
-                        <span>${typeName}</span>
+                        <span>${_escapeHomeAttribute(typeName)}</span>
                       </span>
                       ${backlogChip}
                     </div>
-                    <h4 class="backlog-card-title">${item.title}</h4>
+                    <h4 class="backlog-card-title">${_escapeHomeAttribute(item.title)}</h4>
 
-                    <div class="backlog-meta">${formatMetaLine(item)}</div>
-                    <div class="backlog-card-progress-text">${progressText}</div>
+                    <div class="backlog-meta">${_escapeHomeAttribute(formatMetaLine(item))}</div>
+                    <div class="backlog-card-progress-text">${_escapeHomeAttribute(progressText)}</div>
                     <div class="backlog-card-progress-bar">
                       <progress
                         class="backlog-card-progress-fill"
                         value="${pct}"
                         max="100"
-                        aria-label="${pct}%"
+                        aria-label="${progressPercentLabel}"
                       ></progress>
                     </div>
-        
-                    <button class="btn-retomar" data-id="${itemId}">
+
+                    <button class="btn-retomar" data-id="${_escapeHomeAttribute(itemId)}">
                       <span class="btn-retomar-icon">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
                           stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -828,6 +2361,12 @@ async function renderHomeDashboard() {
     setHomeDashboardError(true);
   } finally {
     setHomeDashboardLoading(false);
+
+    await weeklyMetricsTask;
+    await consistencyTask;
+    await seriesNewsTask;
+    await recommendationsTask;
+    await recentActivityTask;
   }
 }
 
@@ -986,21 +2525,87 @@ async function renderHomeDashboard() {
     return true;
   }
 
+  // HOME-04B3B.6: restaurar exclusivamente la operacion emitida.
+  function createHomeQuickUndo(itemId, token) {
+    if (
+      typeof token !== "string" ||
+      !/^[a-f0-9]{64}$/.test(token) ||
+      typeof ApiClient.undoLibraryUpdate !== "function"
+    ) {
+      return null;
+    }
+
+    let busy = false;
+    let done = false;
+
+    return async () => {
+      if (busy || done) return;
+
+      busy = true;
+
+      try {
+        assertHomeMutationOk(
+          await ApiClient.undoLibraryUpdate(itemId, token),
+          "undo_failed"
+        );
+
+        done = true;
+
+        // Los efectos visuales no condicionan la restauracion.
+        try {
+          const safeId = _getHomeSafeItemId(itemId);
+
+          const pending = safeId
+            ? document.querySelector(
+                `.cw-card.is-pending[data-id="${safeId}"]`
+              )
+            : null;
+
+          if (pending) pending.remove();
+
+          if (
+            _normalizeHomeItemId(lastResumedItemId) ===
+            _normalizeHomeItemId(itemId)
+          ) {
+            lastResumedItemId = null;
+          }
+        } catch (_) {}
+
+        window.toast?.({
+          title: window.I18n.t("home_quick_progress_undo_success_title"),
+          message: window.I18n.t("home_quick_progress_undo_success_message"),
+          type: "success",
+          duration: 2400
+        });
+      } catch (error) {
+        const reason =
+          error?.body?.error ||
+          error?.reason ||
+          error?.result?.reason ||
+          "";
+
+        window.toast?.({
+          title: window.I18n.t("home_quick_progress_undo_error_title"),
+          message: window.I18n.t(
+            reason === "undo_unavailable"
+              ? "library_undo_error_unavailable"
+              : "common_try_again"
+          ),
+          type: "error",
+          duration: 3200
+        });
+      } finally {
+        busy = false;
+      }
+    };
+  }
+
   async function applyProgressTick(itemId, sourceBtn = null) {
     if (!itemId) return;
 
     // Evitar doble click.
     if (sourceBtn && sourceBtn.dataset.busy === "1") return;
     if (sourceBtn) sourceBtn.dataset.busy = "1";
-
-    // Snapshot para deshacer.
-    let snapshotBefore = null;
-    try {
-      snapshotBefore = await ApiClient.getLibraryItemById(itemId);
-      if (!snapshotBefore || !snapshotBefore.id) snapshotBefore = null;
-    } catch (e) {
-      snapshotBefore = null;
-    }
 
     const prevHtml = sourceBtn ? sourceBtn.innerHTML : null;
     if (sourceBtn) {
@@ -1012,12 +2617,10 @@ async function renderHomeDashboard() {
     }
 
     try {
-      const sinceIso = new Date(Date.now() - 2000).toISOString();
-
       const res = assertHomeMutationOk(
-        await (ApiClient.applyQuickProgress
-          ? ApiClient.applyQuickProgress(itemId)
-          : ApiClient.progressLibraryItem(itemId, 5)
+        await ApiClient.applyQuickProgress(
+          itemId,
+          { includeUndoReceipt: true }
         ),
         "quick_progress_failed"
       );
@@ -1031,57 +2634,23 @@ async function renderHomeDashboard() {
         : (res?.deltaLabel
             ? window.I18n.t("home_quick_progress_updated_with_label", { label: res.deltaLabel })
             : window.I18n.t("home_quick_progress_updated_message"));
-            
+
       if (res?.justCompleted) {
         playCompleteFx(itemId);
       }
+
+      const undo = createHomeQuickUndo(
+        itemId,
+        res?.undoToken
+      );
 
       window.toast?.({
         title,
         message,
         type: res?.justCompleted ? "success" : "info",
         duration: 5200,
-        actionLabel: snapshotBefore ? window.I18n.t("common_undo") : null,
-        onAction: snapshotBefore
-          ? async () => {
-              try {
-                assertHomeMutationOk(
-                  await ApiClient.updateLibraryItem(snapshotBefore, { logActivity: false }),
-                  "undo_failed"
-                );
-
-                if (ApiClient.undoActivitiesForItemSince) {
-                  assertHomeMutationOk(
-                    await ApiClient.undoActivitiesForItemSince(itemId, sinceIso),
-                    "undo_activities_failed"
-                  );
-                }
-
-                const safeItemId = _getHomeSafeItemId(itemId);
-                const pending = safeItemId
-                  ? document.querySelector(`.cw-card.is-pending[data-id="${safeItemId}"]`)
-                  : null;
-                if (pending) pending.remove();
-
-                if (_normalizeHomeItemId(lastResumedItemId) === itemId) lastResumedItemId = null;
-
-                window.toast?.({
-                  title: window.I18n.t("home_quick_progress_undo_success_title"),
-                  message: window.I18n.t("home_quick_progress_undo_success_message"),
-                  type: "success",
-                  duration: 2400
-                });
-              } catch (e) {
-                console.error(e);
-                window.toast?.({
-                  title: window.I18n.t("home_quick_progress_undo_error_title"),
-                  message: window.I18n.t("common_try_again"),
-                  type: "error",
-                  duration: 3200
-                });
-              }
-            }
-          : null
+        actionLabel: undo ? window.I18n.t("common_undo") : null,
+        onAction: undo
       });
 
     } catch (e) {
@@ -1166,23 +2735,14 @@ async function renderHomeDashboard() {
 
     // Evitar doble click.
     if (card.dataset.busy === "1") return;
-    card.dataset.busy = "1";
-
-    // Marca para deshacer activities.
-    const undoSinceIso = new Date().toISOString();
-
-    let snapshotBefore = null;
-    try {
-      snapshotBefore = await ApiClient.getLibraryItemById(itemId);
-      if (!snapshotBefore || !snapshotBefore.id) snapshotBefore = null;
-    } catch (_) {
-      snapshotBefore = null;
-    }
 
     const btn = card.querySelector(".btn-retomar");
     const prevBtnHtml = btn ? btn.innerHTML : "";
 
     if (btn && btn.dataset.busy === "1") return;
+
+    card.dataset.busy = "1";
+
     if (btn) btn.dataset.busy = "1";
 
     if (btn) {
@@ -1198,20 +2758,15 @@ async function renderHomeDashboard() {
     try {
       await new Promise((r) => setTimeout(r, 220));
 
-      const resumeRes = assertHomeMutationOk(
-        await ApiClient.resumeLibraryItem(itemId),
-        "resume_failed"
-      );
-
       const progRes = assertHomeMutationOk(
-        await (ApiClient.applyQuickProgress
-          ? ApiClient.applyQuickProgress(itemId)
-          : ApiClient.progressLibraryItem(itemId, 5)
+        await ApiClient.applyQuickProgress(
+          itemId,
+          { includeUndoReceipt: true }
         ),
         "quick_progress_failed"
       );
 
-      const days = Math.max(0, Number(resumeRes?.daysSinceLast ?? 0));
+      const days = Math.max(0, Number(progRes?.daysSinceLast ?? 0));
       const dayKey = days === 1 ? "home_day_singular" : "home_day_plural";
       const delta = progRes?.deltaLabel
         ? `${window.I18n.t("home_quick_progress_updated_prefix")} ${progRes.deltaLabel}`
@@ -1227,50 +2782,18 @@ async function renderHomeDashboard() {
         ? window.I18n.t("home_quick_progress_completed_message")
         : delta;
 
+      const undo = createHomeQuickUndo(
+        itemId,
+        progRes?.undoToken
+      );
+
       window.toast?.({
         title: toastTitle,
         message: toastMessage,
         type: "success",
         duration: 5200,
-        actionLabel: snapshotBefore ? window.I18n.t("common_undo") : null,
-        onAction: snapshotBefore ? async () => {
-          try {
-            assertHomeMutationOk(
-              await ApiClient.updateLibraryItem(snapshotBefore, { logActivity: false }),
-              "undo_failed"
-            );
-
-            try {
-              const safeId = _getHomeSafeItemId(itemId);
-              const pending = document.querySelector(`#continueGrid .cw-card.is-pending[data-id="${safeId}"]`);
-              if (pending && pending.parentElement) pending.remove();
-            } catch (_) {
-              // No bloquea el deshacer.
-            }
-
-            if (ApiClient.undoActivitiesForItemSince) {
-              assertHomeMutationOk(
-                await ApiClient.undoActivitiesForItemSince(itemId, undoSinceIso),
-                "undo_activities_failed"
-              );
-            }
-
-            window.toast?.({
-              title: window.I18n.t("home_quick_progress_undo_success_title"),
-              message: window.I18n.t("home_quick_progress_undo_success_message"),
-              type: "success",
-              duration: 2400
-            });
-          } catch (e) {
-            console.error(e);
-            window.toast?.({
-              title: window.I18n.t("home_quick_progress_undo_error_title"),
-              message: window.I18n.t("common_try_again"),
-              type: "error",
-              duration: 3200
-            });
-          }
-        } : null
+        actionLabel: undo ? window.I18n.t("common_undo") : null,
+        onAction: undo
       });
 
       lastResumedItemId = _normalizeHomeItemId(itemId);
@@ -1285,7 +2808,7 @@ async function renderHomeDashboard() {
       }
 
       if (btn) btn.dataset.busy = "0";
-      
+
       card.dataset.busy = "0";
 
       window.toast?.({
@@ -1458,12 +2981,17 @@ async function renderHomeDashboard() {
       const itemId = _normalizeHomeItemId(item.id);
       if (!itemId) return "";
       const pct = Math.max(0, Math.min(100, item.progressPercent || 0));
+      // QA-DS09-06: formato visual, sin redondear el dato.
+      const progressPercentLabel = new Intl.NumberFormat(
+        window.I18n?.getLang?.() === "en" ? "en-US" : "es-ES",
+        { style: "percent", maximumFractionDigits: 1 }
+      ).format((pct < 100 ? Math.min(pct, 99.9) : pct) / 100);
       const disabled = pct >= 100 ? "disabled" : "";
       const completedClass = pct >= 100 ? " cw-card--completed" : "";
       const platformHtml = item.platform
         ? `<span class="cw-platform-pill">${_escapeHomeAttribute(item.platform)}</span>`
         : "";
-      const footerLabel = pct >= 100 ? window.I18n.t("home_continue_completed") : `${pct}%`;
+      const footerLabel = pct >= 100 ? window.I18n.t("home_continue_completed") : progressPercentLabel;
       const isCompleted = pct >= 100;
       const typeIconSvg = window.LibraryUI?.renderLibraryTypeIcon?.(item.type) || getTypeIconSvg(item.type);
       const typeIconLabel = typeLabel(item.type);
@@ -1480,11 +3008,13 @@ async function renderHomeDashboard() {
       <article class="cw-card${completedClass}" data-id="${_escapeHomeAttribute(itemId)}">
         <div class="cw-cover">
           ${coverHtml}
-          <span class="cw-cover-type-badge" role="img" aria-label="${_escapeHomeAttribute(typeIconLabel)}" title="${_escapeHomeAttribute(typeIconLabel)}">
-            ${typeIconSvg}
-          </span>
+
         </div>
         <div class="cw-body">
+          <span class="cw-cover-type-badge" data-kind="${_escapeHomeAttribute(item.type)}" role="img" aria-label="${_escapeHomeAttribute(typeIconLabel)}" title="${_escapeHomeAttribute(typeIconLabel)}">
+            ${typeIconSvg}
+            <span>${_escapeHomeAttribute(typeIconLabel)}</span>
+          </span>
           <div class="cw-title-row">
             <div class="cw-title-with-icon">
               <div class="cw-title">${_escapeHomeAttribute(item.title)}</div>
@@ -1492,22 +3022,27 @@ async function renderHomeDashboard() {
             ${platformHtml}
           </div>
           <div class="cw-meta">${_escapeHomeAttribute(formatMetaLine(item))}</div>
-          <div class="cw-progress-label">${_escapeHomeAttribute(item.progressLabel)}</div>
+          <div class="cw-progress-label cw-progress-summary">
+            <span>${_escapeHomeAttribute(item.progressLabel)}</span>
+            <span class="cw-progress-percent">${_escapeHomeAttribute(footerLabel)}</span>
+          </div>
           <div class="cw-progress-bar">
             <progress
               class="cw-progress-fill"
               value="${pct}"
               max="100"
-              aria-label="${pct}%"
+              aria-label="${progressPercentLabel}"
             ></progress>
           </div>
           <div class="cw-footer-row">
-            <span>${footerLabel}</span>
+            <button type="button" class="btn-secondary cw-register-btn" aria-haspopup="dialog" data-id="${_escapeHomeAttribute(itemId)}">
+              ${_escapeHomeAttribute(getHomeCardProgressLabel(item.type))}
+            </button>
+
             <button class="cw-tick-btn" data-id="${_escapeHomeAttribute(itemId)}" ${disabled}>
               ${buttonInnerHtml}
             </button>
           </div>
-        </div>
         </div>
       </article>
     `;
@@ -1537,6 +3072,11 @@ async function renderHomeDashboard() {
       lastResumedItemId = null;
     }
 
+    // HOME-03: el editor existente guarda solo tras confirmacion.
+    continueGrid.querySelectorAll(".cw-register-btn").forEach((btn) => {
+      btn.addEventListener("click", () => { void openHomeCardProgress(btn); });
+    });
+
     // Listeners de los ticks
     continueGrid.querySelectorAll(".cw-tick-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1551,6 +3091,7 @@ async function renderHomeDashboard() {
         btn.classList.add("btn-progress-anim");
 
         // --- 2) LÓGICA DEL PROGRESO ---
+        invalidateHomeCardProgress();
         applyProgressTick(id, btn);
 
         // (El re-render lo hace applyProgressTick internamente)
@@ -1592,6 +3133,2050 @@ async function renderHomeDashboard() {
       }
     }
   }
+
+// NEW-02: seleccion de Inicio antes de cargar sus paneles.
+let homeVariantGeneration = 0;
+let homeCurrentVariant = "loading";
+let homeWelcomeExited = false;
+let homeWelcomeSkipBusy = false;
+let homeWelcomeName = "";
+
+function homeVariantElements() {
+  return {
+    habitual: document.getElementById("ds09HabitualHomeMount"),
+    mount: document.getElementById("ds09NewHomeMount"),
+    status: document.getElementById("ds09HomeVariantStatus"),
+    message: document.getElementById("ds09HomeVariantMessage"),
+    retry: document.getElementById("ds09HomeVariantRetry")
+  };
+}
+
+function setHomeVariantStatus(key = "", retry = false) {
+  const elements = homeVariantElements();
+
+  if (!elements.status || !elements.message || !elements.retry) {
+    return;
+  }
+
+  elements.status.hidden = !key;
+  elements.retry.hidden = !retry;
+
+  if (key) {
+    elements.message.dataset.i18n = key;
+    elements.message.textContent = window.I18n.t(key);
+  }
+}
+
+function showHabitualHomeVariant() {
+  const { habitual, mount } = homeVariantElements();
+
+  // Nunca volver a montar bienvenida durante este documento.
+  homeWelcomeExited = true;
+  homeCurrentVariant = "habitual";
+  homeWelcomeName = "";
+  invalidateHomeSteps();
+  homeStepsCache = null;
+
+  if (typeof invalidateHomePopular === "function") {
+    invalidateHomePopular(true);
+  }
+
+  if (typeof invalidateHomeNewProgress === "function") {
+    invalidateHomeNewProgress(true);
+  }
+
+  if (mount) {
+    mount.hidden = true;
+    mount.replaceChildren();
+  }
+
+  if (habitual) habitual.hidden = false;
+
+  setHomeVariantStatus();
+}
+
+function updateHomeWelcomeGreeting() {
+  const { mount } = homeVariantElements();
+
+  const greeting = mount?.querySelector(
+    "[data-ds09-new-greeting]"
+  );
+
+  if (!greeting) return;
+
+  const t = key => window.I18n.t(key);
+
+  greeting.textContent = homeWelcomeName
+    ? t("home_new_personal_greeting")
+        .replace("{name}", () => homeWelcomeName)
+        .replace("{title}", () => t("home_ds09_new_title"))
+    : t("home_ds09_new_title");
+
+  // Evitar que la traduccion generica sobrescriba
+  // el saludo personalizado en un cambio de idioma.
+  greeting.removeAttribute("data-i18n");
+
+  const button = mount.querySelector("#ds09WelcomeSkip");
+
+  if (button) {
+    button.textContent = t("home_new_skip");
+    button.disabled = homeWelcomeSkipBusy;
+  }
+}
+
+function renderHomeWelcomeVariant() {
+  if (homeWelcomeExited) return false;
+
+  const { habitual, mount } = homeVariantElements();
+
+  const template = document.getElementById("ds09NewHomeTemplate");
+
+  if (!habitual || !mount || !template?.content) {
+    throw new Error("home_welcome_template_unavailable");
+  }
+
+  let header = mount.querySelector(".ds09-new-header");
+
+  if (!header) {
+    const fragment = template.content.cloneNode(true);
+
+    header = fragment.querySelector(".ds09-new-header");
+
+    const layout = fragment.querySelector(".ds09-new-layout");
+
+    if (!header || !layout) {
+      throw new Error("invalid_home_welcome_template");
+    }
+
+    // NEW-03/04/05/06 activaran los espacios progresivamente.
+    // No mostrar acciones ni datos de demostracion.
+    const pending = document.createElement("div");
+
+    pending.hidden = true;
+    pending.setAttribute("data-ds09-new-pending", "");
+
+    layout.replaceWith(pending);
+    pending.append(layout);
+
+    const button = document.createElement("button");
+
+    button.type = "button";
+    button.id = "ds09WelcomeSkip";
+    button.className = "ds09-welcome-skip";
+
+    button.addEventListener("click", () => {
+      void leaveHomeWelcome();
+    });
+
+    const feedback = document.createElement("p");
+
+    feedback.className = "ds09-welcome-feedback";
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+
+    header.append(button, feedback);
+    mount.replaceChildren(fragment);
+  }
+
+  window.I18n.applyTranslations?.(mount);
+
+  updateHomeWelcomeGreeting();
+
+  habitual.hidden = true;
+  mount.hidden = false;
+  homeCurrentVariant = "new";
+
+  setHomeVariantStatus();
+
+  return true;
+}
+
+async function resolveHomeVariant() {
+  // QA-DS09-03: una salida ya confirmada permite cargar
+  // el Inicio habitual aunque el finally siga pendiente.
+  if (homeWelcomeExited) {
+    return true;
+  }
+
+  if (homeWelcomeSkipBusy) return false;
+
+  const generation = ++homeVariantGeneration;
+
+  if (homeCurrentVariant !== "new") {
+    setHomeVariantStatus("home_loading");
+  }
+
+  try {
+    const state = await ApiClient.getHomeOnboardingState();
+
+    if (
+      generation !== homeVariantGeneration ||
+      homeWelcomeSkipBusy
+    ) {
+      return false;
+    }
+
+    if (state?.variant === "habitual") {
+      showHabitualHomeVariant();
+      return true;
+    }
+
+    if (state?.variant !== "new") {
+      throw new Error("invalid_home_variant");
+    }
+
+    if (!renderHomeWelcomeVariant()) return false;
+
+    // Mostrar inmediatamente el boton de saltar.
+    // La personalizacion del nombre no bloquea la salida.
+    if (!homeWelcomeName) {
+      try {
+        const user = await ApiClient.getUser();
+
+        if (
+          generation === homeVariantGeneration &&
+          !homeWelcomeExited &&
+          homeCurrentVariant === "new"
+        ) {
+          homeWelcomeName =
+            typeof user?.name === "string"
+              ? user.name.trim()
+              : "";
+
+          updateHomeWelcomeGreeting();
+        }
+      } catch (_) {
+        // Sin nombre disponible: saludo generico.
+      }
+    }
+
+    return false;
+  } catch (_) {
+    if (generation !== homeVariantGeneration) {
+      return false;
+    }
+
+    // Si ya estaba visible, conservar la bienvenida
+    // y su boton incluso cuando falle la lectura.
+    setHomeVariantStatus(
+      "home_new_variant_error",
+      true
+    );
+
+    return false;
+  }
+}
+
+async function leaveHomeWelcome() {
+  if (
+    homeWelcomeExited ||
+    homeWelcomeSkipBusy ||
+    homeCurrentVariant !== "new"
+  ) {
+    return false;
+  }
+
+  const { mount } = homeVariantElements();
+
+  const button = mount?.querySelector("#ds09WelcomeSkip");
+
+  const feedback = mount?.querySelector(
+    ".ds09-welcome-feedback"
+  );
+
+  if (!button || !feedback) return false;
+
+  homeWelcomeSkipBusy = true;
+
+  // Invalidar lecturas iniciadas antes de pulsar saltar.
+  ++homeVariantGeneration;
+  invalidateHomeSteps();
+
+  if (typeof invalidateHomePopular === "function") {
+    invalidateHomePopular();
+  }
+
+  if (typeof invalidateHomeNewProgress === "function") {
+    invalidateHomeNewProgress();
+  }
+
+  button.disabled = true;
+
+  feedback.textContent = window.I18n.t(
+    "home_new_skip_saving"
+  );
+
+  try {
+    const result = await ApiClient.skipHomeOnboarding();
+
+    if (result?.variant !== "habitual") {
+      throw new Error("invalid_home_skip_result");
+    }
+
+    showHabitualHomeVariant();
+
+    if (
+      document.querySelector("#view-home")
+        ?.classList.contains("is-active")
+    ) {
+      const heading = document.getElementById("welcomeName")
+        ?.closest("h2");
+
+      if (heading) {
+        heading.setAttribute("tabindex", "-1");
+        heading.focus({ preventScroll: true });
+      }
+
+      // Reutilizar el refresco habitual y su cola existente.
+      void refreshHomeIfActive({ silent: true }).catch(
+        console.error
+      );
+    }
+
+    return true;
+  } catch (_) {
+    feedback.textContent = window.I18n.t(
+      "home_new_skip_error"
+    );
+
+    return false;
+  } finally {
+    homeWelcomeSkipBusy = false;
+    button.disabled = false;
+
+    if (
+      !homeWelcomeExited &&
+      mount?.querySelector(".ds09-steps-panel")
+    ) {
+      void refreshHomeWelcomeSteps()
+        .catch(console.error);
+
+      if (typeof refreshHomePopular === "function") {
+        void refreshHomePopular();
+      }
+
+      if (typeof refreshHomeNewProgress === "function") {
+        void refreshHomeNewProgress();
+      }
+
+      if (typeof activateHomeNewCollaboration === "function") {
+        activateHomeNewCollaboration();
+      }
+    }
+  }
+}
+
+function initHomeVariantControls() {
+  document.getElementById("ds09HomeVariantRetry")
+    ?.addEventListener("click", () => {
+      void refreshHomeIfActive().catch(console.error);
+    });
+}
+
+// NEW-03B: primeros pasos funcionales.
+let homeStepsGeneration = 0;
+let homeStepsCache = null;
+let homeStepsActionBusy = false;
+
+function homeStepsIsActive() {
+  return document.querySelector("#view-home")
+    ?.classList.contains("is-active") === true;
+}
+
+function ensureHomeStepsPanel() {
+  const { mount } = homeVariantElements();
+
+  const panel = mount?.querySelector(
+    ".ds09-steps-panel"
+  );
+
+  if (!panel) return null;
+
+  if (homeStepsCache?.panel === panel) {
+    return homeStepsCache;
+  }
+
+  const pending = mount.querySelector(
+    "[data-ds09-new-pending]"
+  );
+
+  const layout = mount.querySelector(
+    ".ds09-new-layout"
+  );
+
+  const aside = mount.querySelector(
+    ".ds09-new-aside"
+  );
+
+  const list = panel.querySelector(
+    ".ds09-steps-list"
+  );
+
+  const progress = panel.querySelector(
+    "[data-ds09-steps-progress]"
+  );
+
+  const count = panel.querySelector(
+    "[data-ds09-steps-count]"
+  );
+
+  if (
+    !pending || !layout || !aside ||
+    !list || !progress || !count
+  ) {
+    throw new Error("home_steps_template_invalid");
+  }
+
+  const actions = {
+    library: "home_ds09_step_add_action",
+    import: "library_import_cta",
+    privacy: "home_ds09_step_review_action"
+  };
+
+  const rows = {};
+
+  // Validar todos los marcadores antes de modificar el DOM.
+  for (const key of [
+    "email", "library", "import", "privacy"
+  ]) {
+    const row = panel.querySelector(
+      `[data-ds09-step="${key}"]`
+    );
+
+    const status = row?.querySelector(
+      `[data-ds09-step-action="${key}"]`
+    );
+
+    const content = row?.querySelector(
+      ".ds09-step-content"
+    );
+
+    if (!row || !status || !content) {
+      throw new Error("home_steps_row_invalid");
+    }
+
+    rows[key] = {
+      row,
+      status,
+      content,
+      button: null,
+      detail: null,
+      actionKey: actions[key]
+    };
+  }
+
+  for (const [key, entry] of Object.entries(rows)) {
+    const originalClass = entry.status.className;
+
+    entry.status.removeAttribute("data-i18n");
+    entry.status.removeAttribute("data-ds09-step-action");
+
+    entry.status.className = "ds09-step-status";
+    entry.status.hidden = true;
+    entry.status.textContent = "";
+
+    if (key !== "email") {
+      const button = document.createElement("button");
+
+      button.type = "button";
+      button.className = originalClass;
+      button.hidden = true;
+
+      button.setAttribute(
+        "data-ds09-step-action",
+        key
+      );
+
+      button.addEventListener("click", () => {
+        void openHomeStepsAction(key);
+      });
+
+      entry.row.append(button);
+      entry.button = button;
+    }
+
+    if (key === "library") {
+      const detail = document.createElement("span");
+
+      detail.className = "ds09-step-detail";
+
+      entry.content.append(detail);
+      entry.detail = detail;
+    }
+  }
+
+  const feedback = document.createElement("p");
+
+  feedback.className = "ds09-steps-feedback";
+  feedback.setAttribute("role", "status");
+  feedback.setAttribute("aria-live", "polite");
+  feedback.setAttribute("tabindex", "-1");
+
+  const retry = document.createElement("button");
+
+  retry.type = "button";
+  retry.className = "ds09-step-action ds09-steps-retry";
+  retry.hidden = true;
+
+  retry.addEventListener("click", () => {
+    void refreshHomeIfActive({ silent: true })
+      .catch(console.error);
+  });
+
+  panel.append(feedback, retry);
+
+  // Activar exclusivamente primeros pasos.
+  for (const key of [
+    "popular", "progress", "collaboration"
+  ]) {
+    const slot = mount.querySelector(
+      `[data-ds09-new-slot="${key}"]`
+    );
+
+    if (slot) slot.hidden = true;
+  }
+
+  aside.hidden = true;
+
+  layout.setAttribute(
+    "data-ds09-steps-only",
+    ""
+  );
+
+  list.hidden = true;
+  count.hidden = true;
+  progress.hidden = true;
+
+  pending.hidden = false;
+
+  homeStepsCache = {
+    panel,
+    list,
+    count,
+    progress,
+    feedback,
+    retry,
+    rows,
+    ready: false
+  };
+
+  return homeStepsCache;
+}
+
+function invalidateHomeSteps() {
+  ++homeStepsGeneration;
+
+  if (!homeStepsCache) return;
+
+  homeStepsCache.ready = false;
+
+  homeStepsCache.panel.removeAttribute("aria-busy");
+
+  for (const entry of Object.values(
+    homeStepsCache.rows
+  )) {
+    entry.button?.setAttribute(
+      "aria-disabled",
+      "true"
+    );
+  }
+}
+
+function renderHomeStepsState(elements, state) {
+  const t = key => window.I18n.t(key);
+
+  elements.progress.value = state.completed;
+
+  elements.count.textContent =
+    t("home_new_steps_count")
+      .replace("{count}", String(state.completed))
+      .replace("{total}", String(state.total));
+
+  let moveFocus = false;
+
+  for (const [key, entry] of Object.entries(
+    elements.rows
+  )) {
+    const completed = state.steps[key] === true;
+
+    entry.row.dataset.state =
+      completed ? "completed" : "pending";
+
+    entry.status.textContent =
+      completed ? t("home_new_steps_completed") : "";
+
+    entry.status.hidden = !completed;
+
+    if (entry.button) {
+      if (
+        completed &&
+        document.activeElement === entry.button
+      ) {
+        moveFocus = true;
+      }
+
+      entry.button.textContent = t(entry.actionKey);
+      entry.button.hidden = completed;
+
+      entry.button.removeAttribute(
+        "aria-disabled"
+      );
+    }
+
+    if (entry.detail) {
+      entry.detail.textContent =
+        t("home_new_steps_library_count")
+          .replace(
+            "{count}",
+            String(Math.min(5, state.libraryCount))
+          )
+          .replace("{total}", "5");
+    }
+  }
+
+  if (document.activeElement === elements.retry) {
+    moveFocus = true;
+  }
+
+  elements.list.hidden = false;
+  elements.count.hidden = false;
+  elements.progress.hidden = false;
+  elements.retry.hidden = true;
+  elements.ready = true;
+
+  elements.feedback.textContent =
+    state.requiredComplete
+      ? t("home_new_steps_ready")
+      : "";
+
+  if (moveFocus) {
+    elements.feedback.focus();
+  }
+}
+
+async function refreshHomeWelcomeSteps() {
+  if (
+    homeWelcomeExited ||
+    homeWelcomeSkipBusy ||
+    homeCurrentVariant !== "new" ||
+    !homeStepsIsActive()
+  ) {
+    return false;
+  }
+
+  const elements = ensureHomeStepsPanel();
+
+  if (!elements) return false;
+
+  invalidateHomeSteps();
+
+  const generation = homeStepsGeneration;
+  const variantGeneration = homeVariantGeneration;
+
+  const current = () =>
+    generation === homeStepsGeneration &&
+    variantGeneration === homeVariantGeneration &&
+    !homeWelcomeExited &&
+    !homeWelcomeSkipBusy &&
+    homeCurrentVariant === "new" &&
+    homeStepsIsActive();
+
+  const t = key => window.I18n.t(key);
+
+  elements.panel.setAttribute("aria-busy", "true");
+
+  elements.feedback.textContent =
+    t("home_new_steps_loading");
+
+  elements.retry.textContent =
+    t("home_new_steps_retry");
+
+  elements.retry.disabled = true;
+
+  try {
+    const state =
+      await ApiClient.getHomeOnboardingSteps();
+
+    if (!current()) return false;
+
+    if (state?.variant === "habitual") {
+      showHabitualHomeVariant();
+      return true;
+    }
+
+    if (state?.variant !== "new") {
+      throw new Error("home_steps_invalid_state");
+    }
+
+    renderHomeStepsState(elements, state);
+
+    return true;
+  } catch (_) {
+    if (!current()) return false;
+
+    const moveFocus = elements.list.contains(
+      document.activeElement
+    );
+
+    elements.progress.removeAttribute("value");
+    elements.progress.hidden = true;
+
+    elements.count.textContent = "";
+    elements.count.hidden = true;
+    elements.list.hidden = true;
+    elements.ready = false;
+
+    elements.feedback.textContent =
+      t("home_new_steps_error");
+
+    elements.retry.hidden = false;
+    elements.retry.disabled = false;
+
+    if (moveFocus) elements.retry.focus();
+
+    return false;
+  } finally {
+    if (generation === homeStepsGeneration) {
+      elements.panel.removeAttribute("aria-busy");
+      elements.retry.disabled = false;
+    }
+  }
+}
+
+async function openHomeStepsAction(key) {
+  if (
+    homeWelcomeExited ||
+    homeWelcomeSkipBusy ||
+    homeStepsActionBusy ||
+    homeCurrentVariant !== "new" ||
+    !homeStepsIsActive()
+  ) {
+    return false;
+  }
+
+  const elements = homeStepsCache;
+  const entry = elements?.rows[key];
+
+  if (
+    !elements?.ready ||
+    !entry?.button ||
+    entry.button.hidden ||
+    elements.list.hidden ||
+    entry.row.dataset.state !== "pending"
+  ) {
+    return false;
+  }
+
+  homeStepsActionBusy = true;
+
+  try {
+    if (typeof window.Router?.showView !== "function") {
+      throw new Error("home_steps_router_unavailable");
+    }
+
+    const views = {
+      library: "explore",
+      import: "library",
+      privacy: "profile"
+    };
+
+    const view = views[key];
+
+    if (!view) return false;
+
+    // Router.showView es sincrono, confirmado en 1407A.
+    window.Router.showView(view);
+
+    if (
+      !document.querySelector(`#view-${view}`)
+        ?.classList.contains("is-active")
+    ) {
+      throw new Error("home_steps_navigation_failed");
+    }
+
+    if (key === "import") {
+      const trigger = document.getElementById(
+        "btnImportLibrary"
+      );
+
+      if (!trigger || trigger.disabled) {
+        throw new Error("home_steps_import_unavailable");
+      }
+
+      trigger.focus();
+      trigger.click();
+
+      if (
+        !document.getElementById("importLibraryModal")
+          ?.classList.contains("is-open")
+      ) {
+        throw new Error("home_steps_import_not_opened");
+      }
+    }
+
+    if (key === "privacy") {
+      const trigger = document.querySelector(
+        '#view-profile [data-profile-tab="privacidad"]'
+      );
+
+      if (!trigger || trigger.disabled) {
+        throw new Error("home_steps_privacy_unavailable");
+      }
+
+      // Reutilizar el listener de profile-tabs.js.
+      trigger.click();
+
+      const layout = document.querySelector(
+        "#view-profile .profile-layout"
+      );
+
+      if (
+        layout?.dataset.activeProfileTab !== "privacidad" ||
+        trigger.getAttribute("aria-pressed") !== "true"
+      ) {
+        throw new Error("home_steps_privacy_not_activated");
+      }
+
+      trigger.focus();
+    }
+
+    // Navegar nunca completa una tarea.
+    return true;
+  } catch (_) {
+    const message = window.I18n.t(
+      "home_new_steps_action_error"
+    );
+
+    elements.feedback.textContent = message;
+
+    if (!homeStepsIsActive()) {
+      window.toast?.({
+        title: message,
+        type: "error"
+      });
+    }
+
+    return false;
+  } finally {
+    homeStepsActionBusy = false;
+  }
+}
+
+function initHomeStepsControls() {
+  document.addEventListener(
+    "quacker:view-change",
+    event => {
+      if (event.detail?.viewId !== "home") {
+        invalidateHomeSteps();
+      }
+    }
+  );
+
+  document.addEventListener(
+    "quacker:data-changed",
+    event => {
+      if (
+        homeWelcomeExited ||
+        homeCurrentVariant !== "new" ||
+        !["library", "privacy"].includes(
+          event.detail?.kind
+        )
+      ) {
+        return;
+      }
+
+      invalidateHomeSteps();
+
+      if (homeStepsIsActive()) {
+        void refreshHomeIfActive({ silent: true })
+          .catch(console.error);
+      }
+    }
+  );
+
+  document.addEventListener(
+    "quacker:lang-change",
+    invalidateHomeSteps
+  );
+}
+// FIN NEW-03B: primeros pasos funcionales.
+
+// FIN NEW-02: controlador de variante.
+
+// NEW-04B: populares funcionales.
+
+let homePopularPanel = null;
+let homePopularGeneration = 0;
+let homePopularController = null;
+let homePopularFeedCache = null;
+
+const homePopularPendingAdds = new Set();
+const HOME_POPULAR_TTL = 3 * 60 * 1000;
+
+function homePopularEligible() {
+  return !homeWelcomeExited &&
+    !homeWelcomeSkipBusy &&
+    homeCurrentVariant === "new" &&
+    homeStepsIsActive() &&
+    homeVariantElements().status?.hidden === true;
+}
+
+function homePopularText(key, title = "") {
+  return window.I18n.t(key)
+    .replace("{title}", () => title);
+}
+
+function homePopularCover(value) {
+  if (typeof value !== "string") return "";
+
+  try {
+    const url = new URL(value);
+
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "image.tmdb.org" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !url.pathname.startsWith("/t/p/")
+    ) return "";
+
+    return url.href;
+  } catch (_) {
+    return "";
+  }
+}
+
+function homePopularIdentity(item) {
+  const identity =
+    window.ItemIdentity?.normalizeContentIdentity?.(item);
+
+  if (
+    !identity?.ok ||
+    identity.source !== "tmdb" ||
+    !["serie", "pelicula"].includes(identity.type)
+  ) return null;
+
+  return identity;
+}
+
+function normalizeHomePopularItems(items, library) {
+  const matches = new Map();
+
+  for (const entry of library) {
+    const identity = homePopularIdentity(entry);
+    const id = String(entry?.id ?? "").trim();
+
+    if (identity && id) {
+      matches.set(identity.key, entry);
+    }
+  }
+
+  const seen = new Set();
+  const counts = { serie: 0, pelicula: 0 };
+  const normalized = [];
+
+  for (const item of items) {
+    const identity = homePopularIdentity(item);
+
+    if (
+      !identity ||
+      typeof item.title !== "string" ||
+      !item.title.trim() ||
+      seen.has(identity.key) ||
+      counts[identity.type] >= 3
+    ) continue;
+
+    const existing = matches.get(identity.key);
+
+    const next = {
+      ...item,
+      source: identity.source,
+      type: identity.type,
+      externalId: identity.externalId,
+      title: item.title.trim(),
+      cover: homePopularCover(item.cover),
+      backdrop: homePopularCover(item.backdrop),
+      __inLibrary: Boolean(existing),
+      __libraryItemId: existing
+        ? String(existing.id).trim()
+        : "",
+      __saving: false
+    };
+
+    if (existing) {
+      next.status = existing.status;
+      next.progress = existing.progress;
+
+      next.meta = {
+        ...(item.meta || {}),
+        ...(existing.meta || {})
+      };
+    }
+
+    next.eid = window.ItemIdentity.getExploreEid(next);
+
+    if (!next.eid) continue;
+
+    seen.add(identity.key);
+    counts[identity.type]++;
+
+    normalized.push({
+      key: identity.key,
+      item: next
+    });
+  }
+
+  return normalized;
+}
+
+function ensureHomePopularPanel() {
+  const { mount } = homeVariantElements();
+
+  const slot = mount?.querySelector(
+    '[data-ds09-new-slot="popular"]'
+  );
+
+  const panel = slot?.querySelector(".ds09-popular-panel");
+  const grid = panel?.querySelector(".ds09-popular-grid");
+
+  if (!slot || !panel || !grid) return null;
+
+  if (homePopularPanel?.panel === panel) {
+    return homePopularPanel;
+  }
+
+  const status = document.createElement("p");
+  status.className = "ds09-popular-feedback";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+
+  const actionStatus = document.createElement("p");
+  actionStatus.className = "ds09-popular-feedback";
+  actionStatus.setAttribute("role", "status");
+  actionStatus.setAttribute("aria-live", "polite");
+
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "ds09-popular-retry";
+  retry.hidden = true;
+
+  retry.addEventListener("click", () => {
+    homePopularFeedCache = null;
+    void refreshHomePopular();
+  });
+
+  // Retirar la unica tarjeta inerte de la plantilla.
+  grid.replaceChildren();
+  grid.hidden = true;
+
+  panel.append(status, actionStatus, retry);
+
+  homePopularPanel = {
+    slot,
+    panel,
+    grid,
+    status,
+    actionStatus,
+    retry,
+    entries: new Map(),
+    ready: false
+  };
+
+  slot.hidden = false;
+
+  return homePopularPanel;
+}
+
+function syncHomePopularButtons(panel = homePopularPanel) {
+  if (!panel) return;
+
+  for (const entry of panel.entries.values()) {
+    const pending = homePopularPendingAdds.has(entry.key);
+    const added = entry.item.__inLibrary === true;
+
+    entry.open.setAttribute(
+      "aria-disabled",
+      String(!panel.ready)
+    );
+
+    entry.add.setAttribute(
+      "aria-disabled",
+      String(!panel.ready || pending || added)
+    );
+
+    entry.add.setAttribute("aria-busy", String(pending));
+
+    entry.add.setAttribute(
+      "data-state",
+      added ? "added" : pending ? "saving" : "available"
+    );
+
+    entry.add.textContent = added ? "✓" : pending ? "…" : "+";
+
+    entry.add.setAttribute(
+      "aria-label",
+      homePopularText(
+        added
+          ? "home_new_popular_added"
+          : "home_new_popular_add",
+        entry.item.title
+      )
+    );
+
+    entry.open.setAttribute(
+      "aria-label",
+      homePopularText(
+        "home_new_popular_open",
+        entry.item.title
+      )
+    );
+  }
+}
+
+function invalidateHomePopular(clear = false) {
+  ++homePopularGeneration;
+
+  homePopularController?.abort();
+  homePopularController = null;
+
+  if (homePopularPanel) {
+    homePopularPanel.ready = false;
+    homePopularPanel.panel.removeAttribute("aria-busy");
+    syncHomePopularButtons();
+  }
+
+  if (clear === true) {
+    homePopularPanel = null;
+    homePopularFeedCache = null;
+  }
+}
+
+function createHomePopularCard(key, item) {
+  const card = document.createElement("li");
+  card.className = "ds09-popular-card";
+
+  const poster = document.createElement("div");
+  poster.className = "ds09-popular-poster";
+
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "ds09-popular-cover";
+  open.setAttribute("data-ds09-popular-cover", "");
+
+  const type = document.createElement("span");
+  type.className = "ds09-popular-type";
+  type.setAttribute("data-ds09-popular-type", "");
+
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "ds09-popular-action";
+  add.setAttribute("data-ds09-popular-action", "");
+
+  const title = document.createElement("h4");
+  title.className = "ds09-popular-title";
+  title.setAttribute("data-ds09-popular-title", "");
+
+  const year = document.createElement("p");
+  year.className = "ds09-popular-year";
+  year.setAttribute("data-ds09-popular-year", "");
+
+  const entry = {
+    key, item, card, poster, open, add, type, title, year,
+    renderedCover: null
+  };
+
+  open.addEventListener("click", () => {
+    if (
+      !homePopularEligible() ||
+      !homePopularPanel?.ready ||
+      homePopularPanel.entries.get(key) !== entry
+    ) return;
+
+    window.DetailModule?.open?.(entry.item, {
+      originView: "home",
+      triggerEl: open
+    });
+  });
+
+  add.addEventListener("click", () => {
+    void addHomePopularItem(entry);
+  });
+
+  poster.append(open, type, add);
+  card.append(poster, title, year);
+
+  return entry;
+}
+
+function updateHomePopularCard(entry, item) {
+  entry.item = item;
+
+  entry.title.textContent = item.title;
+
+  entry.type.textContent = window.I18n.t(
+    item.type === "serie"
+      ? "home_type_series"
+      : "home_type_movie"
+  );
+
+  const year = /^(\d{4})(?:$|[-/])/.exec(
+    String(item.releaseDate || item.meta?.year || "")
+  )?.[1] || "";
+
+  entry.year.textContent = year;
+
+  if (entry.renderedCover !== item.cover) {
+    entry.renderedCover = item.cover;
+
+    if (item.cover) {
+      const image = document.createElement("img");
+
+      image.className = "ds09-popular-image";
+      image.alt = "";
+      image.loading = "lazy";
+      image.decoding = "async";
+
+      image.addEventListener("error", () => {
+        if (entry.renderedCover !== item.cover) return;
+
+        entry.open.replaceChildren();
+        entry.open.textContent =
+          entry.item.title.slice(0, 1).toUpperCase();
+      });
+
+      image.src = item.cover;
+
+      entry.open.replaceChildren(image);
+    } else {
+      entry.open.replaceChildren();
+      entry.open.textContent =
+        item.title.slice(0, 1).toUpperCase();
+    }
+  }
+}
+
+function renderHomePopularCards(panel, records) {
+  const previousKeys = [...panel.entries.keys()];
+  const nextKeys = records.map(record => record.key);
+
+  const sameOrder =
+    previousKeys.length === nextKeys.length &&
+    previousKeys.every((key, index) => key === nextKeys[index]);
+
+  const focused = document.activeElement;
+  const next = new Map();
+
+  for (const record of records) {
+    const entry =
+      panel.entries.get(record.key) ||
+      createHomePopularCard(record.key, record.item);
+
+    updateHomePopularCard(entry, record.item);
+    next.set(record.key, entry);
+  }
+
+  if (!sameOrder) {
+    panel.grid.replaceChildren(
+      ...[...next.values()].map(entry => entry.card)
+    );
+
+    if (focused && panel.grid.contains(focused)) {
+      focused.focus?.({ preventScroll: true });
+    }
+  }
+
+  panel.entries = next;
+  panel.grid.hidden = records.length === 0;
+  panel.ready = true;
+
+  syncHomePopularButtons(panel);
+}
+
+async function refreshHomePopular() {
+  if (!homePopularEligible()) return false;
+
+  const panel = ensureHomePopularPanel();
+
+  if (!panel) return false;
+
+  invalidateHomePopular();
+
+  const generation = homePopularGeneration;
+  const variant = homeVariantGeneration;
+  const controller = new AbortController();
+
+  homePopularController = controller;
+
+  const current = () =>
+    generation === homePopularGeneration &&
+    variant === homeVariantGeneration &&
+    homePopularPanel === panel &&
+    homePopularEligible();
+
+  panel.panel.setAttribute("aria-busy", "true");
+
+  panel.retry.hidden = true;
+  panel.retry.textContent =
+    homePopularText("home_new_popular_retry");
+
+  panel.status.textContent =
+    homePopularText("home_new_popular_loading");
+
+  try {
+    const cache = homePopularFeedCache;
+
+    const useCache = cache &&
+      Date.now() - cache.timestamp < HOME_POPULAR_TTL;
+
+    const [result, library] = await Promise.all([
+      useCache
+        ? Promise.resolve(cache.result)
+        : ApiClient.getHomeWeeklyTrending({
+            signal: controller.signal
+          }),
+
+      ApiClient.getHomeTrendingLibrary({
+        signal: controller.signal
+      })
+    ]);
+
+    if (!current()) return false;
+
+    if (
+      !result ||
+      typeof result.supported !== "boolean" ||
+      !Array.isArray(result.items) ||
+      !Array.isArray(result.failedTypes) ||
+      !Array.isArray(library)
+    ) {
+      throw new Error("invalid_home_popular_response");
+    }
+
+    if (!result.supported) {
+      renderHomePopularCards(panel, []);
+
+      panel.status.textContent =
+        homePopularText("home_new_popular_unsupported");
+
+      return true;
+    }
+
+    const records = normalizeHomePopularItems(
+      result.items,
+      library
+    );
+
+    if (result.failedTypes.length === 0) {
+      if (!useCache) {
+        homePopularFeedCache = {
+          timestamp: Date.now(),
+          result
+        };
+      }
+    } else {
+      homePopularFeedCache = null;
+    }
+
+    renderHomePopularCards(panel, records);
+
+    if (result.failedTypes.length > 0) {
+      panel.status.textContent = homePopularText(
+        records.length > 0
+          ? "home_new_popular_partial"
+          : "home_new_popular_error"
+      );
+
+      panel.retry.hidden = false;
+    } else {
+      panel.status.textContent = records.length > 0
+        ? ""
+        : homePopularText("home_new_popular_empty");
+    }
+
+    return true;
+  } catch (_) {
+    if (!current()) return false;
+
+    controller.abort();
+
+    panel.ready = false;
+    panel.grid.hidden = true;
+
+    syncHomePopularButtons(panel);
+
+    panel.status.textContent =
+      homePopularText("home_new_popular_error");
+
+    panel.retry.hidden = false;
+
+    return false;
+  } finally {
+    if (generation === homePopularGeneration) {
+      panel.panel.removeAttribute("aria-busy");
+      homePopularController = null;
+    }
+  }
+}
+
+async function addHomePopularItem(entry) {
+  const panel = homePopularPanel;
+
+  if (
+    !entry ||
+    !homePopularEligible() ||
+    !panel?.ready ||
+    panel.entries.get(entry.key) !== entry ||
+    entry.item.__inLibrary ||
+    homePopularPendingAdds.has(entry.key)
+  ) return false;
+
+  const generation = homePopularGeneration;
+
+  homePopularPendingAdds.add(entry.key);
+  panel.actionStatus.textContent = "";
+
+  syncHomePopularButtons(panel);
+
+  let success = false;
+
+  try {
+    const result =
+      await window.ExploreModule.ensureHomeTrendingLibraryItem(
+        entry.item
+      );
+
+    const id = String(result?.createdId ?? "").trim();
+
+    if (!result?.ok || !id) {
+      throw new Error("home_popular_add_failed");
+    }
+
+    success = true;
+
+    if (
+      homePopularEligible() &&
+      homePopularPanel === panel &&
+      generation === homePopularGeneration
+    ) {
+      entry.item = {
+        ...entry.item,
+        __inLibrary: true,
+        __libraryItemId: id
+      };
+    }
+
+    return true;
+  } catch (_) {
+    if (
+      homePopularEligible() &&
+      homePopularPanel === panel &&
+      panel.entries.get(entry.key) === entry
+    ) {
+      panel.actionStatus.textContent =
+        homePopularText("home_new_popular_add_error");
+    }
+
+    return false;
+  } finally {
+    homePopularPendingAdds.delete(entry.key);
+
+    if (
+      homePopularEligible() &&
+      homePopularPanel === panel
+    ) {
+      syncHomePopularButtons(panel);
+
+      // Si el evento library ya inicio otra lectura,
+      // no duplicar el refresco.
+      if (success && generation === homePopularGeneration) {
+        await refreshHomePopular();
+      }
+    }
+  }
+}
+
+function initHomePopularControls() {
+  document.addEventListener(
+    "quacker:view-change",
+    event => {
+      if (event.detail?.viewId !== "home") {
+        invalidateHomePopular();
+      }
+    }
+  );
+
+  document.addEventListener(
+    "quacker:data-changed",
+    event => {
+      if (
+        !homeWelcomeExited &&
+        homeCurrentVariant === "new" &&
+        event.detail?.kind === "library"
+      ) {
+        invalidateHomePopular();
+      }
+    }
+  );
+
+  document.addEventListener(
+    "quacker:lang-change",
+    () => invalidateHomePopular()
+  );
+}
+
+// FIN NEW-04B: populares funcionales.
+
+// NEW-05: progreso de bienvenida.
+
+let homeNewProgressPanel = null;
+let homeNewProgressGeneration = 0;
+
+function homeNewProgressEligible() {
+  return !homeWelcomeExited &&
+    !homeWelcomeSkipBusy &&
+    homeCurrentVariant === "new" &&
+    homeStepsIsActive() &&
+    homeVariantElements().status?.hidden === true;
+}
+
+function homeNewProgressText(key) {
+  return window.I18n.t(key);
+}
+
+function ensureHomeNewProgressPanel() {
+  const { mount } = homeVariantElements();
+
+  const slot = mount?.querySelector(
+    '[data-ds09-new-slot="progress"]'
+  );
+
+  const panel = slot?.querySelector(
+    ".ds09-new-progress-panel"
+  );
+
+  if (!slot || !panel) return null;
+
+  if (homeNewProgressPanel?.panel === panel) {
+    return homeNewProgressPanel;
+  }
+
+  const layout = mount.querySelector(".ds09-new-layout");
+  const aside = mount.querySelector(".ds09-new-aside");
+
+  const illustration = panel.querySelector(
+    ".ds09-progress-illustration"
+  );
+
+  const heading = panel.querySelector(
+    "#ds09NewProgressTitle"
+  );
+
+  const intro = panel.querySelector(
+    '[data-i18n="home_ds09_new_progress_text"]'
+  );
+
+  if (
+    !layout || !aside || !illustration ||
+    !heading || !intro
+  ) return null;
+
+  const range = document.createElement("p");
+  range.className = "ds09-new-progress-range";
+  range.hidden = true;
+
+  const grid = document.createElement("dl");
+  grid.className = "ds09-new-progress-grid";
+  grid.hidden = true;
+
+  const definitions = [
+    ["episodes", "home_weekly_episodes"],
+    ["movies", "home_weekly_movies"],
+    ["pages", "home_weekly_pages"],
+    ["games", "home_weekly_games"]
+  ];
+
+  const metrics = {};
+
+  for (const [key, translation] of definitions) {
+    const card = document.createElement("div");
+    card.className = "ds09-new-progress-metric";
+
+    const label = document.createElement("dt");
+    label.className = "ds09-new-progress-label";
+
+    const value = document.createElement("dd");
+    value.className = "ds09-new-progress-value";
+
+    const note = document.createElement("dd");
+    note.className = "ds09-new-progress-note";
+    note.hidden = true;
+
+    card.setAttribute("data-metric", key);
+    card.append(label, value, note);
+
+    metrics[key] = {
+      label,
+      value,
+      note,
+      translation
+    };
+
+    grid.append(card);
+  }
+
+  const status = document.createElement("p");
+  status.className = "ds09-new-progress-feedback";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "ds09-new-progress-retry";
+  retry.hidden = true;
+
+  retry.addEventListener("click", () =>
+    refreshHomeNewProgress()
+  );
+
+  const note = document.createElement("p");
+  note.className = "ds09-new-progress-footnote";
+  note.hidden = true;
+
+  panel.append(range, grid, note, status, retry);
+
+  homeNewProgressPanel = {
+    slot,
+    panel,
+    illustration,
+    heading,
+    intro,
+    range,
+    grid,
+    metrics,
+    status,
+    retry,
+    note
+  };
+
+  // Activar la columna secundaria, sin modificar
+  // la visibilidad de la tarjeta de colaboracion.
+  layout.removeAttribute("data-ds09-steps-only");
+
+  slot.hidden = false;
+  aside.hidden = false;
+
+  return homeNewProgressPanel;
+}
+
+function invalidateHomeNewProgress(clear = false) {
+  ++homeNewProgressGeneration;
+
+  if (homeNewProgressPanel) {
+    homeNewProgressPanel.panel.removeAttribute("aria-busy");
+    homeNewProgressPanel.retry.disabled = false;
+  }
+
+  if (clear === true) {
+    homeNewProgressPanel = null;
+  }
+}
+
+function validHomeNewProgressStats(stats) {
+  const count = value =>
+    Number.isSafeInteger(value) && value >= 0;
+
+  const hours = value =>
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0;
+
+  if (
+    !stats ||
+    typeof stats.weekStart !== "string" ||
+    typeof stats.weekEndExclusive !== "string" ||
+    !count(stats.episodesWatched) ||
+    !count(stats.moviesWatched) ||
+    !(stats.pagesRead === null || count(stats.pagesRead)) ||
+    !(stats.gameHours === null || hours(stats.gameHours)) ||
+    !hours(stats.knownGameHours) ||
+    !count(stats.gameSessionsWithoutDuration)
+  ) return false;
+
+  const start = new Date(stats.weekStart);
+  const end = new Date(stats.weekEndExclusive);
+
+  if (
+    !Number.isFinite(start.getTime()) ||
+    !Number.isFinite(end.getTime()) ||
+    end <= start
+  ) return false;
+
+  if (stats.gameSessionsWithoutDuration > 0) {
+    return stats.gameHours === null;
+  }
+
+  return stats.gameHours === stats.knownGameHours;
+}
+
+function renderHomeNewProgress(panel, state, stats = null) {
+  const t = homeNewProgressText;
+
+  const locale = window.I18n?.getLang?.() === "en"
+    ? "en-GB"
+    : "es-ES";
+
+  const number = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 2
+  });
+
+  const ready = state === "ready";
+  const empty = state === "empty";
+
+  panel.panel.setAttribute("data-state", state);
+
+  panel.panel.setAttribute(
+    "aria-busy",
+    String(state === "loading")
+  );
+
+  const headingKey = empty
+    ? "home_ds09_new_progress_title"
+    : "home_weekly_title";
+
+  panel.heading.setAttribute("data-i18n", headingKey);
+  panel.heading.textContent = t(headingKey);
+
+  // QA-DS09-01: SVG no refleja necesariamente
+  // la propiedad hidden como un HTMLElement.
+  panel.illustration.hidden = !empty;
+
+  if (empty) {
+    panel.illustration.removeAttribute("hidden");
+  } else {
+    panel.illustration.setAttribute("hidden", "");
+  }
+  panel.intro.hidden = !empty;
+
+  panel.intro.setAttribute(
+    "data-i18n",
+    "home_new_progress_empty"
+  );
+
+  panel.intro.textContent = t("home_new_progress_empty");
+
+  panel.grid.hidden = !ready;
+  panel.range.hidden = !ready;
+  panel.note.hidden = !ready;
+  panel.retry.hidden = state !== "error";
+  panel.retry.disabled = state === "loading";
+
+  panel.retry.textContent = t("home_new_progress_retry");
+
+  panel.status.textContent =
+    state === "loading"
+      ? t("home_new_progress_loading")
+      : state === "error"
+        ? t("home_weekly_error")
+        : "";
+
+  panel.range.textContent = "";
+  panel.note.textContent = t("home_weekly_recorded_note");
+
+  for (const metric of Object.values(panel.metrics)) {
+    metric.label.textContent = t(metric.translation);
+    metric.value.textContent = "";
+    metric.value.removeAttribute("data-unknown");
+    metric.note.hidden = true;
+    metric.note.textContent = "";
+  }
+
+  if (!ready) return;
+
+  const dateFormat = new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short"
+  });
+
+  const start = new Date(stats.weekStart);
+
+  const end = new Date(
+    new Date(stats.weekEndExclusive).getTime() - 1
+  );
+
+  panel.range.textContent =
+    `${dateFormat.format(start)} – ${dateFormat.format(end)}`;
+
+  const values = {
+    episodes: stats.episodesWatched,
+    movies: stats.moviesWatched,
+    pages: stats.pagesRead,
+    games: stats.gameHours
+  };
+
+  for (const [key, value] of Object.entries(values)) {
+    const metric = panel.metrics[key];
+    const unknown = value === null;
+
+    metric.value.setAttribute(
+      "data-unknown",
+      String(unknown)
+    );
+
+    if (unknown) {
+      metric.value.textContent = "—";
+      metric.note.hidden = false;
+
+      metric.note.textContent = t(
+        key === "pages"
+          ? "home_weekly_pages_unknown"
+          : "home_weekly_games_unknown"
+      );
+
+      continue;
+    }
+
+    const formatted = key === "games" &&
+      value > 0 && value < 0.01
+        ? `< ${number.format(0.01)}`
+        : number.format(value);
+
+    metric.value.textContent = key === "games"
+      ? `${formatted} h`
+      : formatted;
+  }
+}
+
+async function refreshHomeNewProgress() {
+  if (!homeNewProgressEligible()) return false;
+
+  const panel = ensureHomeNewProgressPanel();
+
+  if (!panel) return false;
+
+  const generation = ++homeNewProgressGeneration;
+  const variant = homeVariantGeneration;
+
+  const current = () =>
+    generation === homeNewProgressGeneration &&
+    variant === homeVariantGeneration &&
+    homeNewProgressPanel === panel &&
+    homeNewProgressEligible();
+
+  renderHomeNewProgress(panel, "loading");
+
+  try {
+    const stats = await ApiClient.getHomeWeeklyConsumptionStats();
+
+    if (!current()) return false;
+
+    if (!validHomeNewProgressStats(stats)) {
+      throw new Error("invalid_home_new_progress");
+    }
+
+    // El motor semanal no contabiliza todo tipo de
+    // actividad. Solo distinguir consumo cuantificado
+    // o sesiones de juego registradas sin duracion.
+    const hasConsumption =
+      stats.episodesWatched > 0 ||
+      stats.moviesWatched > 0 ||
+      (stats.pagesRead !== null && stats.pagesRead > 0) ||
+      stats.knownGameHours > 0 ||
+      stats.gameSessionsWithoutDuration > 0;
+
+    renderHomeNewProgress(
+      panel,
+      hasConsumption ? "ready" : "empty",
+      stats
+    );
+
+    return true;
+  } catch (_) {
+    if (!current()) return false;
+
+    renderHomeNewProgress(panel, "error");
+
+    return false;
+  }
+}
+
+function initHomeNewProgressControls() {
+  document.addEventListener(
+    "quacker:view-change",
+    event => {
+      if (event.detail?.viewId !== "home") {
+        invalidateHomeNewProgress();
+      }
+    }
+  );
+
+  document.addEventListener(
+    "quacker:data-changed",
+    event => {
+      if (
+        homeWelcomeExited ||
+        homeCurrentVariant !== "new" ||
+        !["library", "consumptionHistory"].includes(
+          event.detail?.kind
+        )
+      ) return;
+
+      invalidateHomeNewProgress();
+
+      // Los eventos library ya disparan el refresco
+      // general desde el controlador de primeros pasos.
+      if (
+        event.detail?.kind === "consumptionHistory" &&
+        homeNewProgressEligible()
+      ) {
+        void refreshHomeIfActive({ silent: true })
+          .catch(console.error);
+      }
+    }
+  );
+
+  document.addEventListener(
+    "quacker:lang-change",
+    () => invalidateHomeNewProgress()
+  );
+}
+
+// FIN NEW-05: progreso de bienvenida.
+
+// NEW-06: colaboracion de bienvenida.
+
+function homeNewCollaborationEligible() {
+  return !homeWelcomeExited &&
+    !homeWelcomeSkipBusy &&
+    homeCurrentVariant === "new" &&
+    homeStepsIsActive() &&
+    homeVariantElements().status?.hidden === true;
+}
+
+function activateHomeNewCollaboration() {
+  if (!homeNewCollaborationEligible()) {
+    return false;
+  }
+
+  const { mount } = homeVariantElements();
+
+  const slot = mount?.querySelector(
+    '[data-ds09-new-slot="collaboration"]'
+  );
+
+  const panel = slot?.querySelector(
+    ".ds09-new-collaboration-panel"
+  );
+
+  const placeholder = panel?.querySelector(
+    "[data-ds09-new-collaboration-action]"
+  );
+
+  const layout = mount?.querySelector(
+    ".ds09-new-layout"
+  );
+
+  const aside = mount?.querySelector(
+    ".ds09-new-aside"
+  );
+
+  if (
+    !slot ||
+    !panel ||
+    !placeholder ||
+    !layout ||
+    !aside
+  ) return false;
+
+  if (placeholder.tagName !== "BUTTON") {
+    const button = document.createElement("button");
+
+    button.type = "button";
+    button.className = placeholder.className;
+
+    button.setAttribute(
+      "data-ds09-new-collaboration-action",
+      ""
+    );
+
+    button.append(...placeholder.childNodes);
+
+    const feedback = document.createElement("p");
+
+    feedback.className =
+      "ds09-new-collaboration-feedback";
+
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+
+    button.addEventListener("click", () => {
+      if (
+        !homeNewCollaborationEligible() ||
+        !homeVariantElements().mount?.contains(button) ||
+        slot.hidden ||
+        document.querySelector(".modal-overlay.is-open")
+      ) return;
+
+      feedback.textContent = "";
+      feedback.removeAttribute("data-i18n");
+
+      try {
+        document.dispatchEvent(
+          new CustomEvent(
+            "quacker:lists-create-request",
+            {
+              detail: {
+                origin: "home-onboarding",
+                triggerEl: button
+              }
+            }
+          )
+        );
+
+        const modal = document.getElementById(
+          "listModal"
+        );
+
+        const visibility = document.getElementById(
+          "lm_visibility"
+        );
+
+        if (
+          !modal?.classList.contains("is-open") ||
+          visibility?.value !== "collab"
+        ) {
+          throw new Error(
+            "home_collaboration_open_failed"
+          );
+        }
+      } catch (_) {
+        feedback.setAttribute(
+          "data-i18n",
+          "home_new_steps_action_error"
+        );
+
+        feedback.textContent = window.I18n.t(
+          "home_new_steps_action_error"
+        );
+      }
+    });
+
+    placeholder.replaceWith(button);
+    panel.append(feedback);
+  }
+
+  layout.removeAttribute("data-ds09-steps-only");
+
+  slot.hidden = false;
+  aside.hidden = false;
+
+  return true;
+}
+
+// FIN NEW-06: colaboracion de bienvenida.
+
+
+
 
   // ===== INITS HOME =====
 
@@ -1636,6 +5221,62 @@ async function renderHomeDashboard() {
 
     try {
       
+      const habitualVariant = await resolveHomeVariant();
+
+      if (
+        !habitualVariant &&
+        homeCurrentVariant === "new" &&
+        !homeWelcomeSkipBusy &&
+        homeVariantElements().status?.hidden &&
+        homeStepsIsActive()
+      ) {
+        try {
+          await refreshHomeWelcomeSteps();
+
+          if (
+            homeStepsCache &&
+            homePopularEligible()
+          ) {
+            void refreshHomePopular();
+          }
+
+          if (
+            homeStepsCache &&
+            typeof refreshHomeNewProgress === "function"
+          ) {
+            void refreshHomeNewProgress();
+          }
+
+          if (
+            homeStepsCache &&
+            typeof activateHomeNewCollaboration === "function"
+          ) {
+            activateHomeNewCollaboration();
+          }
+
+          if (homeCurrentVariant === "habitual") {
+            __homeRefreshQueued = true;
+          }
+        } catch (_) {
+          setHomeVariantStatus(
+            "home_new_variant_error",
+            true
+          );
+        }
+      }
+
+      if (
+        !habitualVariant ||
+        !document.querySelector("#view-home")
+          ?.classList.contains("is-active")
+      ) {
+        setMetricLoading(weeklyTimeEl, false);
+        setMetricLoading(inProgressEl, false);
+        setMetricLoading(completedYearEl, false);
+        setMetricLoading(streakEl, false);
+        return;
+      }
+
       // Soft refresh: si ya hay contenido pintado, NO metemos skeletons otra vez (evita parpadeo)
       const backlogContainer = document.querySelector("#backlogList");
 
@@ -1850,11 +5491,333 @@ function __closeActivityModal({ restoreFocus = true } = {}) {
   window.UIModal?.close(modal, { restoreFocus });
 }
 
+// HOME-03: acciones de registro explicitas; ninguna mutacion antes de guardar.
+let homeCardProgressGeneration = 0;
+
+function getHomeCardProgressLabel(type) {
+  const keys = {
+    serie: "home_card_register_episode",
+    book: "home_card_register_pages",
+    game: "home_card_register_session",
+    pelicula: "home_card_register_movie"
+  };
+  return window.I18n.t(Object.hasOwn(keys, type)
+    ? keys[type] : "home_progress_picker_open");
+}
+
+function invalidateHomeCardProgress() {
+  homeCardProgressGeneration += 1;
+}
+
+async function openHomeCardProgress(button) {
+  const id = _normalizeHomeItemId(button?.dataset?.id);
+  if (!id || button.disabled || !button.isConnected ||
+      typeof openProgressModal !== "function") return false;
+  const isHome = () => document.getElementById("view-home")?.classList.contains("is-active");
+  const isOpen = id => document.getElementById(id)?.classList.contains("is-open");
+  if (!isHome() || isOpen("homeProgressPicker") || isOpen("progressModal")) return false;
+  const token = ++homeCardProgressGeneration;
+  const canOpen = () => token === homeCardProgressGeneration &&
+    button.isConnected && isHome() && !isOpen("homeProgressPicker") && !isOpen("progressModal");
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    return Boolean(await openProgressModal(id, { lastFocusEl: button, canOpen }));
+  } catch (error) {
+    if (canOpen()) {
+      window.toast?.({
+        title: window.I18n.t("home_progress_picker_error"),
+        type: "error", duration: 3000
+      });
+    }
+    return false;
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
+function initHomeCardProgress() {
+  document.getElementById("btnHomeRegisterProgress")?.addEventListener("click", invalidateHomeCardProgress);
+  document.addEventListener("quacker:view-change", event => {
+    if (event.detail?.viewId !== "home") invalidateHomeCardProgress();
+  });
+  document.addEventListener("quacker:lang-change", invalidateHomeCardProgress);
+}
+
+// HOME-02: selector de biblioteca; reutiliza el editor existente sin mutaciones propias.
+function initHomeProgressPicker() {
+  const trigger = document.getElementById("btnHomeRegisterProgress");
+  const modal = document.getElementById("homeProgressPicker");
+  const select = document.getElementById("homeProgressPickerSelect");
+  const confirm = document.getElementById("confirmHomeProgressPicker");
+  const status = document.getElementById("homeProgressPickerStatus");
+  if (!trigger || !modal || !select || !confirm || !status ||
+      !window.UIModal || typeof openProgressModal !== "function" ||
+      typeof ApiClient.getLibrary !== "function") return;
+
+  let generation = 0;
+  let busy = false;
+  let ids = new Set();
+  const t = key => window.I18n.t(key);
+  const isCurrent = token => token === generation && modal.classList.contains("is-open");
+  const sync = () => {
+    select.disabled = busy || ids.size === 0;
+    confirm.disabled = busy || !ids.has(select.value);
+  };
+  const invalidate = () => {
+    generation += 1;
+    busy = false;
+    ids = new Set();
+    select.replaceChildren();
+    status.textContent = "";
+    sync();
+  };
+  const closePicker = (restoreFocus = true) => {
+    window.UIModal.close(modal, { restoreFocus });
+    invalidate();
+  };
+
+  window.UIModal.bind("homeProgressPicker", {
+    closeSelectors: ["#closeHomeProgressPicker", "#cancelHomeProgressPicker"],
+    initialFocusSelector: "#cancelHomeProgressPicker",
+    closeOnBackdrop: true,
+    onDismiss: invalidate
+  });
+  trigger.disabled = false;
+
+  trigger.addEventListener("click", async () => {
+    if (modal.classList.contains("is-open")) return;
+    invalidate();
+    const token = generation;
+    busy = true;
+    sync();
+    status.textContent = t("home_loading");
+    window.UIModal.open(modal, {
+      initialFocusSelector: "#cancelHomeProgressPicker",
+      lastFocusEl: trigger
+    });
+    try {
+      const items = await ApiClient.getLibrary();
+      if (!isCurrent(token)) return;
+      if (!Array.isArray(items)) throw new Error("invalid_library");
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = t("home_progress_picker_placeholder");
+      select.append(placeholder);
+      const types = new Set(["serie", "pelicula", "book", "game"]);
+      for (const item of items) {
+        const id = _normalizeHomeItemId(item?.id);
+        const title = String(item?.title ?? "").trim();
+        if (!id || !title || !types.has(item.type) || ids.has(id)) continue;
+        ids.add(id);
+        const option = document.createElement("option");
+        option.value = id;
+        option.textContent = `${title} · ${window.typeLabel(item.type)}`;
+        select.append(option);
+      }
+      select.value = "";
+      status.textContent = ids.size ? "" : t("home_progress_picker_unavailable");
+    } catch (error) {
+      if (!isCurrent(token)) return;
+      ids.clear();
+      select.replaceChildren();
+      status.textContent = t("home_progress_picker_unavailable");
+    } finally {
+      if (isCurrent(token)) {
+        busy = false;
+        sync();
+      }
+    }
+  });
+  select.addEventListener("change", sync);
+  confirm.addEventListener("click", async () => {
+    const id = select.value;
+    if (busy || !modal.classList.contains("is-open") || !ids.has(id)) return;
+    const token = generation;
+    busy = true;
+    sync();
+    status.textContent = t("home_loading");
+    try {
+      const opened = await openProgressModal(id, {
+        lastFocusEl: trigger,
+        canOpen: () => isCurrent(token)
+      });
+      if (!isCurrent(token)) return;
+      if (opened) {
+        closePicker(false);
+      } else {
+        status.textContent = t("home_progress_picker_error");
+      }
+    } catch (error) {
+      if (isCurrent(token)) status.textContent = t("home_progress_picker_error");
+    } finally {
+      if (isCurrent(token)) {
+        busy = false;
+        sync();
+      }
+    }
+  });
+  document.addEventListener("quacker:view-change", event => {
+    if (event.detail?.viewId !== "home" && modal.classList.contains("is-open")) {
+      closePicker(false);
+    }
+  });
+  document.addEventListener("quacker:lang-change", () => {
+    if (modal.classList.contains("is-open")) closePicker();
+  });
+}
+
+// HOME-05D: detectar cambios de fecha sin consultar el servidor
+// mientras no cambie el dia civil local.
+function createHomeCivilDayWatcher({
+  now = () => new Date(),
+  isActive,
+  refresh,
+  setTimer,
+  clearTimer
+}) {
+  let timer = null;
+  let lastDay = null;
+
+  function cancel() {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  }
+
+  function check({ coveredByRefresh = false } = {}) {
+    cancel();
+
+    if (!isActive()) return false;
+
+    const date = now();
+
+    if (
+      !date ||
+      typeof date.getTime !== "function" ||
+      !Number.isFinite(date.getTime())
+    ) {
+      return false;
+    }
+
+    const day = [
+      date.getFullYear(),
+      date.getMonth() + 1,
+      date.getDate()
+    ].join("-");
+
+    const changed =
+      lastDay !== null &&
+      lastDay !== day;
+
+    lastDay = day;
+
+    // La navegacion a Inicio ya ejecuta su propio refresco.
+    // No duplicarlo desde el observador de fecha.
+    if (changed && !coveredByRefresh) {
+      try {
+        Promise.resolve(refresh()).catch(() => {});
+      } catch (_) {}
+    }
+
+    // Calcular la siguiente medianoche civil.
+    // setHours(24...) respeta cambios de horario.
+    const midnight = new Date(date.getTime());
+
+    midnight.setHours(24, 0, 0, 0);
+
+    // Como maximo una comprobacion local por minuto.
+    // Esto tambien permite detectar cambios manuales de reloj.
+    const delay = Math.max(
+      250,
+      Math.min(
+        60000,
+        midnight.getTime() - date.getTime() + 50
+      )
+    );
+
+    timer = setTimer(() => {
+      timer = null;
+      check();
+    }, delay);
+
+    return changed;
+  }
+
+  return {
+    check,
+    suspend: cancel
+  };
+}
+
+function initHomeCivilDayWatcher() {
+  let pageSuspended = false;
+
+  const watcher = createHomeCivilDayWatcher({
+    isActive: () =>
+      !pageSuspended &&
+      document.visibilityState !== "hidden" &&
+      !!document.querySelector("#view-home")
+        ?.classList.contains("is-active"),
+
+    refresh: () =>
+      refreshHomeIfActive({ silent: true }),
+
+    setTimer: (callback, delay) =>
+      window.setTimeout(callback, delay),
+
+    clearTimer: timer =>
+      window.clearTimeout(timer)
+  });
+
+  document.addEventListener(
+    "visibilitychange",
+    () => watcher.check()
+  );
+
+  window.addEventListener(
+    "focus",
+    () => watcher.check()
+  );
+
+  window.addEventListener("pagehide", () => {
+    pageSuspended = true;
+    watcher.suspend();
+  });
+
+  window.addEventListener("pageshow", () => {
+    pageSuspended = false;
+    watcher.check();
+  });
+
+  document.addEventListener(
+    "quacker:view-change",
+    event => watcher.check({
+      coveredByRefresh:
+        event.detail?.viewId === "home"
+    })
+  );
+
+  // El refresco inicial de HomeUI sigue siendo el responsable
+  // de cargar los datos al abrir el dashboard.
+  watcher.check({ coveredByRefresh: true });
+}
+
 window.HomeUI = {
     init() {
     // Evitar doble init
     if (window.HomeUI?._inited) return;
     window.HomeUI._inited = true;
+
+    initHomeProgressPicker();
+    initHomeCivilDayWatcher();
+    initHomeVariantControls();
+    initHomeStepsControls();
+    initHomePopularControls();
+    initHomeNewProgressControls();
+    initHomeCardProgress();
 
     // ===== Home: listeners principales (solo una vez) =====
 
@@ -1881,6 +5844,18 @@ window.HomeUI = {
     document.addEventListener("quacker:view-change", (e) => {
       if (e.detail?.viewId === "home") {
         refreshHomeIfActive();
+      }
+    });
+
+    document.addEventListener("quacker:data-changed", event => {
+      if (event.detail?.kind !== "user_blocks") return;
+      if (!homeWelcomeExited) return;
+
+      if (
+        document.querySelector("#view-home")
+          ?.classList.contains("is-active")
+      ) {
+        void refreshHomeRecommendations();
       }
     });
 
@@ -2060,16 +6035,12 @@ if (!document.documentElement.dataset.homeListsLangBound) {
 
     if (window.Router?.currentView !== "home") return;
 
-    try {
-      renderHomeDashboard?.();
-    } catch (e) {
-      console.error(e);
-    }
-
-    try {
-      initContinueWatching?.();
-    } catch (e) {
-      console.error(e);
+    // El listener de HomeUI.init controla el refresco normal.
+    // Esta ruta solo actua antes de la inicializacion.
+    if (!window.HomeUI?._inited) {
+      void refreshHomeIfActive({ silent: true }).catch(
+        console.error
+      );
     }
   });
 }

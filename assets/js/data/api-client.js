@@ -1586,6 +1586,140 @@ if (externalSignal?.aborted) {
     return items;
   }
 
+  // NEW-04A: tendencias reales de peliculas y series.
+  async function getHomeWeeklyTrending(options = {}) {
+    if (!_isHttp()) {
+      return {
+        supported: false,
+        items: [],
+        failedTypes: []
+      };
+    }
+
+    const signal = options?.signal;
+
+    const checkAbort = () => {
+      if (signal?.aborted) {
+        throw signal.reason || new DOMException(
+          "Request aborted",
+          "AbortError"
+        );
+      }
+    };
+
+    checkAbort();
+
+    const types = ["serie", "pelicula"];
+
+    const results = await Promise.allSettled(
+      types.map(async type => {
+        const params = new URLSearchParams({
+          type,
+          sort: "weekly",
+          limit: "3"
+        });
+
+        const response = await _httpJson(
+          "GET",
+          `/explore?${params.toString()}`,
+          null,
+          { signal }
+        );
+
+        checkAbort();
+
+        if (!Array.isArray(response?.items)) {
+          throw new Error(
+            "invalid_home_weekly_response"
+          );
+        }
+
+        const seen = new Set();
+        const items = [];
+
+        for (const item of response.items) {
+          const externalId =
+            String(item?.externalId ?? "").trim();
+
+          if (
+            !item ||
+            typeof item !== "object" ||
+            item.source !== "tmdb" ||
+            item.type !== type ||
+            !/^[1-9]\d*$/.test(externalId) ||
+            typeof item.title !== "string" ||
+            !item.title.trim() ||
+            typeof item.eid !== "string" ||
+            !item.eid.trim()
+          ) {
+            throw new Error(
+              "invalid_home_weekly_item"
+            );
+          }
+
+          const key = `${type}::${externalId}`;
+
+          if (seen.has(key)) continue;
+
+          seen.add(key);
+          items.push(item);
+        }
+
+        return items.slice(0, 3);
+      })
+    );
+
+    checkAbort();
+
+    const items = [];
+    const failedTypes = [];
+
+    results.forEach((result, index) => {
+      if (result.status === "fulfilled") {
+        items.push(...result.value);
+      } else {
+        failedTypes.push(types[index]);
+      }
+    });
+
+    return {
+      supported: true,
+      items,
+      failedTypes
+    };
+  }
+  // FIN NEW-04A: tendencias reales.
+
+  // NEW-04B: lectura de pertenencia a biblioteca.
+  async function getHomeTrendingLibrary(options = {}) {
+    if (!_isHttp()) return [];
+
+    const response = await _httpJson(
+      "GET",
+      "/library",
+      null,
+      { signal: options.signal }
+    );
+
+    const items = Array.isArray(response)
+      ? response
+      : response?.items;
+
+    if (
+      !Array.isArray(items) ||
+      items.some(item =>
+        !item ||
+        typeof item !== "object" ||
+        !String(item.id ?? "").trim()
+      )
+    ) {
+      throw new Error("invalid_home_popular_library");
+    }
+
+    return items;
+  }
+  // FIN NEW-04B: biblioteca estricta.
+
   async function getWeeklyFeaturedExploreFeed(options = {}) {
     if (!_isHttp()) return [];
 
@@ -3681,6 +3815,99 @@ if (externalSignal?.aborted) {
     return res;
   }
 
+  // HOME-07A: bandeja social de Inicio.
+  function _buildHomeRecommendations(entries) {
+    if (!Array.isArray(entries)) {
+      throw new TypeError(
+        "invalid_home_recommendations_response"
+      );
+    }
+
+    const seen = new Set();
+    const recommendations = [];
+
+    for (const entry of entries) {
+      if (
+        !entry ||
+        typeof entry.id !== "string" ||
+        !entry.id.trim() ||
+        entry.status !== "pending" ||
+        typeof entry.fromUserId !== "string" ||
+        !entry.fromUserId.trim() ||
+        !["serie", "pelicula", "game", "book"]
+          .includes(entry.contentType) ||
+        typeof entry.itemSnapshot?.title !== "string" ||
+        !entry.itemSnapshot.title.trim() ||
+        typeof entry.sender?.username !== "string" ||
+        !entry.sender.username.trim() ||
+        typeof entry.createdAt !== "string"
+      ) {
+        continue;
+      }
+
+      const date = new Date(entry.createdAt);
+
+      if (!Number.isFinite(date.getTime())) {
+        continue;
+      }
+
+      const id = entry.id.trim();
+
+      if (seen.has(id)) continue;
+
+      seen.add(id);
+
+      recommendations.push({
+        id,
+        fromUserId: entry.fromUserId.trim(),
+        contentType: entry.contentType,
+        title: entry.itemSnapshot.title.trim(),
+        cover: typeof entry.itemSnapshot.cover === "string"
+          ? entry.itemSnapshot.cover
+          : "",
+        message: typeof entry.message === "string"
+          ? entry.message
+          : "",
+        createdAt: date.toISOString(),
+        sender: {
+          username: entry.sender.username.trim(),
+          name: typeof entry.sender.name === "string"
+            ? entry.sender.name.trim()
+            : ""
+        }
+      });
+    }
+
+    recommendations.sort(
+      (a, b) =>
+        b.createdAt.localeCompare(a.createdAt) ||
+        a.id.localeCompare(b.id)
+    );
+
+    return recommendations;
+  }
+
+  async function getHomeRecommendations() {
+    if (!_isHttp()) {
+      return {
+        supported: false,
+        recommendations: []
+      };
+    }
+
+    const response = await _httpJson(
+      "GET",
+      "/user/recommendations"
+    );
+
+    return {
+      supported: true,
+      recommendations: _buildHomeRecommendations(
+        response?.recommendations
+      )
+    };
+  }
+
   async function getRecommendations() {
     if (!_isHttp()) return [];
 
@@ -4565,9 +4792,12 @@ if (externalSignal?.aborted) {
       : _safeState();
     state.user = state.user || {};
 
-    // racha actual
-    const stats = await getHomeStats();
-    const streak = Number(stats?.streakDays || 0);
+    // Racha real: avances y sesiones de consumo.
+    const stats = await getHomeConsistencyStats(
+      new Date(Date.now())
+    );
+
+    const streak = stats.currentStreak;
 
     // guardamos el último hito notificado para NO spamear
     const lastNotified = Number(state.user.lastStreakNotified || 0);
@@ -4581,6 +4811,18 @@ if (externalSignal?.aborted) {
     // si no hay hito, o ya lo notificamos, salimos
     if (achieved <= 0) return { ok: true, notified: false };
     if (achieved <= lastNotified) return { ok: true, notified: false };
+
+    // Comprobar que sigue siendo el mismo usuario.
+    const currentUser = await getUser();
+
+    if (
+      !_normalizeDataId(state.user.id) ||
+      _normalizeDataId(currentUser?.id) !==
+        _normalizeDataId(state.user.id) ||
+      Number(currentUser?.lastStreakNotified || 0) >= achieved
+    ) {
+      return { ok: true, notified: false };
+    }
 
     // actualizar marca (regla de oro: UI→ApiClient→FakeBackend, con evento oficial)
     await updateUser({ lastStreakNotified: achieved });
@@ -5568,6 +5810,14 @@ if (externalSignal?.aborted) {
         : {}
     };
 
+    if (payload.eventType === "pages_read") {
+      const pages = payload.meta.pages;
+      if (!Number.isSafeInteger(pages) || pages <= 0) {
+        return { ok: false, reason: "invalid_consumption_event" };
+      }
+      payload.meta = { pages };
+    }
+
     if (_isHttp()) {
       const res = await _httpJson(
         "POST",
@@ -5582,6 +5832,12 @@ if (externalSignal?.aborted) {
         action: "create",
         itemId: normalizedItemId
       });
+
+      if (event) {
+        try {
+          await maybeNotifyStreak();
+        } catch (_) {}
+      }
 
       return {
         ok: true,
@@ -5611,7 +5867,7 @@ if (externalSignal?.aborted) {
     const allowedEventsByType = {
       pelicula: new Set(["watched"]),
       serie: new Set(["episode_watched"]),
-      book: new Set(["read_completed"]),
+      book: new Set(["read_completed", "pages_read"]),
       game: new Set(["played", "completed"])
     };
 
@@ -5651,6 +5907,10 @@ if (externalSignal?.aborted) {
       action: "create",
       itemId: normalizedItemId
     });
+
+    try {
+      await maybeNotifyStreak();
+    } catch (_) {}
 
     return {
       ok: true,
@@ -6521,7 +6781,10 @@ if (externalSignal?.aborted) {
   }
 
   // Completar contenido (desde Biblioteca / Home)
-  async function completeLibraryItem(itemId) {
+  async function completeLibraryItem(
+    itemId,
+    options = {}
+  ) {
     if (itemId == null) return { ok: false, reason: "missing_id" };
     const targetId = _normalizeDataId(itemId);
     if (!targetId) return { ok: false, reason: "missing_id" };
@@ -6565,6 +6828,24 @@ if (externalSignal?.aborted) {
         ...(completedSeriesMeta ? { meta: completedSeriesMeta } : {})
       };
 
+      const totalPages = Number(current.meta?.totalPages || 0);
+
+      if (current.type === "book" &&
+          Number.isSafeInteger(totalPages) && totalPages > 0) {
+        payload.meta = {
+          ...(current.meta || {}),
+          pagesRead: totalPages,
+          totalPages
+        };
+        payload.bookProgressMode = "absolute";
+        payload.expectedUpdatedAt = current.updatedAt;
+      }
+
+      if (options.includeUndoReceipt === true) {
+        payload.includeUndoReceipt = true;
+        payload.expectedUpdatedAt = current.updatedAt;
+      }
+
       const res = await _httpJson("PATCH", `/library/${encodeURIComponent(targetId)}`, payload);
       const item = _extractLibraryMutationItem(res, "invalid_complete_response", targetId);
 
@@ -6576,7 +6857,23 @@ if (externalSignal?.aborted) {
         console.warn("[ApiClient] completeLibraryItem streak notification failed", error);
       }
 
-      return { ok: true, itemId: targetId, title: item.title || current.title };
+      const receipt = res?.undoReceipt;
+
+      const undoToken =
+        options.includeUndoReceipt === true &&
+        receipt?.itemId === targetId &&
+        receipt.updatedAt === item.updatedAt &&
+        typeof receipt.token === "string" &&
+        /^[a-f0-9]{64}$/.test(receipt.token)
+          ? receipt.token
+          : null;
+
+      return {
+        ok: true,
+        itemId: targetId,
+        title: item.title || current.title,
+        ...(undoToken ? { undoToken } : {})
+      };
     }
 
     // =========================
@@ -6605,6 +6902,68 @@ if (externalSignal?.aborted) {
         nowIso
       )
       : null;
+
+    const totalPages = Number(item.meta?.totalPages || 0);
+
+    if (item.type === "book" &&
+        Number.isSafeInteger(totalPages) && totalPages > 0) {
+      const bookUpdate = {
+        ...item,
+        status: "completed",
+        progress: 100,
+        meta: {
+          ...(item.meta || {}),
+          pagesRead: totalPages,
+          totalPages
+        },
+        bookProgressMode: "absolute",
+        lastActivityAt: nowIso,
+        expectedUpdatedAt: item.updatedAt,
+        includeUndoReceipt: options.includeUndoReceipt === true
+      };
+
+      delete bookUpdate.consumptionPayload;
+
+      const result = await updateLibraryItem(
+        bookUpdate, { logActivity: true }
+      );
+
+      if (!result?.ok) return result;
+
+      return {
+        ok: true,
+        itemId: targetId,
+        title: result.item?.title || item.title,
+        ...(options.includeUndoReceipt === true && result.undoToken
+          ? { undoToken: result.undoToken }
+          : {})
+      };
+    }
+
+    if (options.includeUndoReceipt === true) {
+      const result = await updateLibraryItem({
+        ...item,
+        status: "completed",
+        progress: 100,
+        lastActivityAt: nowIso,
+        expectedUpdatedAt: item.updatedAt,
+        includeUndoReceipt: true,
+        ...(completedSeriesMeta
+          ? { meta: completedSeriesMeta }
+          : {})
+      }, { logActivity: true });
+
+      if (!result?.ok) return result;
+
+      return {
+        ok: true,
+        itemId: targetId,
+        title: result.item?.title || item.title,
+        ...(result.undoToken
+          ? { undoToken: result.undoToken }
+          : {})
+      };
+    }
 
     // Marcar como completado
     item.progress = 100;
@@ -7388,6 +7747,386 @@ if (externalSignal?.aborted) {
     return refreshedItems;
   }
 
+  // HOME-08: avances y finalizaciones realmente registrados.
+  function _buildHomeRecentActivity(
+    library,
+    activities,
+    now = new Date()
+  ) {
+    if (
+      !Array.isArray(library) ||
+      !Array.isArray(activities) ||
+      !now ||
+      typeof now.getTime !== "function" ||
+      !Number.isFinite(now.getTime())
+    ) {
+      throw new TypeError("invalid_home_recent_activity");
+    }
+
+    const items = new Map();
+
+    for (const item of library) {
+      const id = _normalizeDataId(item?.id);
+
+      if (
+        !id ||
+        !["serie", "pelicula", "book", "game"]
+          .includes(item?.type) ||
+        typeof item.title !== "string" ||
+        !item.title.trim()
+      ) {
+        continue;
+      }
+
+      items.set(id, item);
+    }
+
+    const rows = [];
+    const seen = new Set();
+
+    for (const activity of activities) {
+      if (
+        !activity ||
+        !["progress", "completed"].includes(activity.type) ||
+        (activity.targetType &&
+          activity.targetType !== "library_item") ||
+        typeof activity.createdAt !== "string"
+      ) {
+        continue;
+      }
+
+      const itemId = _normalizeDataId(activity.targetId);
+      const id = _normalizeDataId(activity.id);
+      const item = items.get(itemId);
+      const date = new Date(activity.createdAt);
+
+      if (
+        !id ||
+        !item ||
+        seen.has(id) ||
+        !Number.isFinite(date.getTime()) ||
+        date.getTime() > now.getTime()
+      ) {
+        continue;
+      }
+
+      seen.add(id);
+
+      const payload = activity.payload || {};
+
+      // Nunca utilizar el porcentaje o episodio actual
+      // para describir una actividad historica.
+      const progress =
+        typeof payload.progress === "number" &&
+        Number.isFinite(payload.progress) &&
+        payload.progress >= 0 &&
+        payload.progress <= 100
+          ? payload.progress
+          : null;
+
+      const hasEpisode =
+        item.type === "serie" &&
+        Number.isSafeInteger(payload.season) &&
+        payload.season > 0 &&
+        Number.isSafeInteger(payload.episode) &&
+        payload.episode > 0;
+
+      rows.push({
+        id,
+        itemId,
+        itemTitle: item.title.trim(),
+        contentType: item.type,
+        type: activity.type,
+        createdAt: date.toISOString(),
+        progress,
+        season: hasEpisode ? payload.season : null,
+        episode: hasEpisode ? payload.episode : null
+      });
+    }
+
+    rows.sort(
+      (a, b) =>
+        b.createdAt.localeCompare(a.createdAt) ||
+        a.id.localeCompare(b.id)
+    );
+
+    return {
+      activities: rows.slice(0, 4)
+    };
+  }
+
+  async function getHomeRecentActivity(now = new Date()) {
+    let library;
+    let activities;
+
+    if (_isHttp()) {
+      const [libraryResponse, activityResponse] =
+        await Promise.all([
+          _httpJson("GET", "/library"),
+          _httpJson("GET", "/activities")
+        ]);
+
+      library = Array.isArray(libraryResponse)
+        ? libraryResponse
+        : libraryResponse?.items;
+
+      activities = Array.isArray(activityResponse)
+        ? activityResponse
+        : activityResponse?.activities;
+    } else {
+      const state = _safeState();
+
+      library = state.library;
+      activities = state.activities ?? [];
+    }
+
+    if (
+      !Array.isArray(library) ||
+      !Array.isArray(activities)
+    ) {
+      throw new Error(
+        "invalid_home_recent_activity_response"
+      );
+    }
+
+    return _buildHomeRecentActivity(
+      library,
+      activities,
+      now
+    );
+  }
+
+  // HOME-06A: novedades desde metadatos reales de Biblioteca.
+  function _buildHomeSeriesNews(items, now = new Date()) {
+    if (
+      !Array.isArray(items) ||
+      !now ||
+      typeof now.getTime !== "function" ||
+      !Number.isFinite(now.getTime())
+    ) {
+      throw new TypeError("invalid_home_series_news");
+    }
+
+    const DAY_MS = 86400000;
+
+    // Fechas civiles del proveedor, no instantes UTC
+    // interpretados como una fecha local diferente.
+    const today = new Date(0);
+
+    today.setUTCFullYear(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    );
+
+    today.setUTCHours(0, 0, 0, 0);
+
+    const todayOrdinal = today.getTime() / DAY_MS;
+
+    function parsePointer(pointer) {
+      if (
+        !pointer ||
+        !Number.isSafeInteger(pointer.season) ||
+        pointer.season <= 0 ||
+        !Number.isSafeInteger(pointer.episode) ||
+        pointer.episode <= 0 ||
+        typeof pointer.airDate !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(pointer.airDate)
+      ) {
+        return null;
+      }
+
+      const date = new Date(
+        `${pointer.airDate}T00:00:00Z`
+      );
+
+      if (
+        !Number.isFinite(date.getTime()) ||
+        date.toISOString().slice(0, 10) !== pointer.airDate
+      ) {
+        return null;
+      }
+
+      return {
+        season: pointer.season,
+        episode: pointer.episode,
+        date: pointer.airDate,
+        daysUntil: date.getTime() / DAY_MS - todayOrdinal
+      };
+    }
+
+    const upcoming = [];
+    const recent = [];
+    const seen = new Set();
+
+    for (const item of items) {
+      if (
+        !item ||
+        item.type !== "serie" ||
+        String(item.source || "").trim().toLowerCase() !== "tmdb"
+      ) {
+        continue;
+      }
+
+      const itemId = _normalizeDataId(item.id);
+
+      const externalId = String(
+        item.externalId || ""
+      ).trim();
+
+      const title = typeof item.title === "string"
+        ? item.title.trim()
+        : "";
+
+      if (!itemId || !externalId || !title) continue;
+
+      const status = String(item.status || "")
+        .trim()
+        .toLowerCase();
+
+      const progress = Number(item.progress || 0);
+
+      const following =
+        (
+          Number.isFinite(progress) &&
+          progress > 0
+        ) ||
+        [
+          "watching",
+          "in_progress",
+          "completed"
+        ].includes(status);
+
+      if (!following) continue;
+
+      const meta = item.meta || {};
+
+      const last = parsePointer(
+        meta.lastEpisodeToAir
+      );
+
+      const next = parsePointer(
+        meta.nextEpisodeToAir
+      );
+
+      const base = {
+        itemId,
+        externalId,
+        type: "serie",
+        source: "tmdb",
+        title,
+        cover: typeof item.cover === "string"
+          ? item.cover
+          : ""
+      };
+
+      function append(target, pointer, kind) {
+        const key = [
+          externalId,
+          pointer.season,
+          pointer.episode
+        ].join(":");
+
+        if (seen.has(key)) return;
+
+        seen.add(key);
+
+        target.push({
+          ...base,
+          ...pointer,
+          kind
+        });
+      }
+
+      // Ultimos siete dias civiles, incluido hoy.
+      if (
+        last &&
+        last.daysUntil <= 0 &&
+        last.daysUntil >= -6
+      ) {
+        append(recent, last, "recent");
+      }
+
+      if (
+        !next ||
+        _isTerminalSeriesLifecycleStatus(
+          meta.seriesStatus
+        ) ||
+        next.daysUntil < 0 ||
+        next.daysUntil > 30
+      ) {
+        continue;
+      }
+
+      // Un episodio ya emitido no puede aparecer tambien
+      // como proximo estreno.
+      if (
+        last &&
+        last.daysUntil <= 0 &&
+        last.season === next.season &&
+        last.episode === next.episode
+      ) {
+        continue;
+      }
+
+      append(upcoming, next, "upcoming");
+    }
+
+    function compareIdentity(a, b) {
+      return (
+        a.title.localeCompare(b.title) ||
+        a.externalId.localeCompare(b.externalId) ||
+        a.season - b.season ||
+        a.episode - b.episode
+      );
+    }
+
+    upcoming.sort(
+      (a, b) =>
+        a.daysUntil - b.daysUntil ||
+        compareIdentity(a, b)
+    );
+
+    recent.sort(
+      (a, b) =>
+        b.daysUntil - a.daysUntil ||
+        compareIdentity(a, b)
+    );
+
+    return {
+      today: today.toISOString().slice(0, 10),
+      upcoming,
+      recent
+    };
+  }
+
+  async function getHomeSeriesNews(now = new Date()) {
+    let items;
+
+    if (_isHttp()) {
+      // Lectura estricta de Biblioteca.
+      // No convertir un error de red en una lista vacia.
+      const response = await _httpJson(
+        "GET",
+        "/library"
+      );
+
+      items = Array.isArray(response)
+        ? response
+        : response?.items;
+    } else {
+      const state = _safeState();
+
+      items = state.library;
+    }
+
+    if (!Array.isArray(items)) {
+      throw new Error("invalid_home_series_news_response");
+    }
+
+    return _buildHomeSeriesNews(items, now);
+  }
+
   async function getLibrary() {
     const cachedItems = _getLibraryCacheSnapshot();
     if (cachedItems) {
@@ -7463,6 +8202,816 @@ if (externalSignal?.aborted) {
     return _cloneData(item);
   }
 
+  // HOME-04B3B.8: recibos temporales del modo local.
+  const _localUndoReceipts = new Map();
+
+  // HOME-04B3B.9: calcular hitos desde actividades reales.
+  // HOME-05B: motor compartido de calendario y notificaciones.
+  function _getUndoStreakMilestone(
+    activities,
+    now = new Date(Date.now()),
+    history = []
+  ) {
+    try {
+      const stats = _buildHomeConsistencyStats(
+        activities,
+        history,
+        now
+      );
+
+      return [3, 7, 14, 30]
+        .filter(milestone => stats.currentStreak >= milestone)
+        .pop() || 0;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function _getUndoStreakCorrection(
+    lastNotified,
+    activities,
+    now = new Date(Date.now()),
+    history = []
+  ) {
+    const previous = Number(lastNotified || 0);
+
+    if (
+      !Number.isSafeInteger(previous) ||
+      previous <= 0
+    ) {
+      return null;
+    }
+
+    const achieved = _getUndoStreakMilestone(
+      activities,
+      now,
+      history
+    );
+
+    if (achieved === null || previous <= achieved) {
+      return null;
+    }
+
+    return achieved;
+  }
+
+  async function _reconcileHttpUndoStreak(
+    removedActivities,
+    removedConsumption = 0
+  ) {
+    const removedRecords = [
+      removedActivities,
+      removedConsumption
+    ].some(
+      count => Number.isSafeInteger(count) && count > 0
+    );
+
+    if (!removedRecords) return false;
+
+    try {
+      const user = await getUser();
+      const ownerId = _normalizeDataId(user?.id);
+
+      if (!ownerId || !(Number(user.lastStreakNotified) > 0)) {
+        return false;
+      }
+
+      const [activityResponse, historyResponse] =
+        await Promise.all([
+          _httpJson("GET", "/activities"),
+          _httpJson("GET", "/consumption-history")
+        ]);
+
+      const activities = Array.isArray(activityResponse)
+        ? activityResponse
+        : activityResponse?.activities;
+
+      const history = Array.isArray(historyResponse)
+        ? historyResponse
+        : historyResponse?.consumptionHistory;
+
+      if (
+        !Array.isArray(activities) ||
+        !Array.isArray(history)
+      ) {
+        return false;
+      }
+
+      const correction = _getUndoStreakCorrection(
+        user.lastStreakNotified,
+        activities,
+        new Date(Date.now()),
+        history
+      );
+
+      if (correction === null) return false;
+
+      const current = await getUser();
+
+      if (
+        _normalizeDataId(current?.id) !== ownerId ||
+        Number(current.lastStreakNotified) !==
+          Number(user.lastStreakNotified)
+      ) {
+        return false;
+      }
+
+      await updateUser({
+        lastStreakNotified: correction
+      });
+
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function _newLocalUndoId() {
+    if (
+      typeof crypto === "undefined" ||
+      typeof crypto.getRandomValues !== "function"
+    ) {
+      return null;
+    }
+
+    return Array.from(
+      crypto.getRandomValues(new Uint8Array(32)),
+      byte => byte.toString(16).padStart(2, "0")
+    ).join("");
+  }
+
+  function _pruneLocalUndoReceipts() {
+    const now = Date.now();
+
+    for (const [token, receipt] of _localUndoReceipts) {
+      if (receipt.expiresAt <= now) {
+        _localUndoReceipts.delete(token);
+      }
+    }
+  }
+
+  // QA-1437F: progreso absoluto de lectura.
+  function _planAbsoluteBookProgress({
+    itemId,
+    previousPages,
+    nextPages,
+    previousCompleted,
+    nextCompleted,
+    history
+  }) {
+    if (!Number.isSafeInteger(previousPages) ||
+        previousPages < 0 ||
+        !Number.isSafeInteger(nextPages) ||
+        nextPages < 0 ||
+        !Array.isArray(history)) {
+      throw new TypeError("invalid_book_progress");
+    }
+
+    const belongs = event =>
+      String(event?.itemId || "") === itemId &&
+      event?.contentType === "book";
+
+    const candidates = history
+      .map((event, index) => ({ event, index }))
+      .filter(({ event }) => belongs(event))
+      .sort((a, b) =>
+        Date.parse(b.event.occurredAt) -
+        Date.parse(a.event.occurredAt) ||
+        a.index - b.index
+      );
+
+    // AUD-DS09: corregir metadatos de una lectura terminada
+    // no debe crear consumo nuevo.
+    if (previousCompleted && nextCompleted &&
+        nextPages >= previousPages) {
+      return {
+        pagesToAdd: 0,
+        changed: false,
+        history
+      };
+    }
+
+    const correctingCompletion =
+      previousCompleted && !nextCompleted;
+
+    const inspectCompletedCycle = previousCompleted;
+    let completionInspected = false;
+
+    const activePages = [];
+    let completionToRemove = -1;
+    let tracked = 0;
+
+    for (const entry of candidates) {
+      if (entry.event.eventType === "read_completed") {
+        if (inspectCompletedCycle &&
+            !completionInspected) {
+          completionInspected = true;
+
+          if (correctingCompletion) {
+            completionToRemove = entry.index;
+          }
+
+          continue;
+        }
+        break;
+      }
+
+      const pages = entry.event.meta?.pages;
+
+      if (entry.event.eventType !== "pages_read" ||
+          !Number.isSafeInteger(pages) ||
+          pages <= 0) continue;
+
+      tracked += pages;
+
+      if (!Number.isSafeInteger(tracked)) {
+        throw new TypeError("invalid_book_progress");
+      }
+
+      activePages.push(entry);
+    }
+
+    const delta = nextPages - previousPages;
+
+    // Una subida solo registra paginas nuevas.
+    // Una bajada rectifica los registros mas recientes.
+    const pagesToAdd = Math.max(
+      0,
+      Math.min(
+        previousCompleted ? 0 : delta,
+        nextPages - tracked
+      )
+    );
+
+    let remaining = Math.min(
+      tracked,
+      Math.max(0, -delta, tracked - nextPages)
+    );
+
+    const replacements = new Map();
+
+    if (completionToRemove !== -1) {
+      replacements.set(completionToRemove, null);
+    }
+
+    for (const { event, index } of activePages) {
+      if (remaining <= 0) break;
+
+      const pages = event.meta.pages;
+      const amount = Math.min(pages, remaining);
+      remaining -= amount;
+
+      replacements.set(index,
+        amount === pages
+          ? null
+          : {
+              ...event,
+              meta: {
+                ...event.meta,
+                pages: pages - amount
+              }
+            }
+      );
+    }
+
+    return {
+      pagesToAdd,
+      changed: replacements.size > 0,
+      history: history.map((event, index) =>
+        replacements.has(index)
+          ? replacements.get(index)
+          : event
+      ).filter(event => event !== null)
+    };
+  }
+
+  function _snapshotAbsoluteBookHistory(history, itemId) {
+    return history.map((event, index) => ({
+      index,
+      event
+    })).filter(({ event }) =>
+      String(event?.itemId || "") === itemId &&
+      event?.contentType === "book"
+    ).map(entry => JSON.parse(JSON.stringify(entry)));
+  }
+
+  function _restoreAbsoluteBookHistory(history, itemId, receipt) {
+    if (!Array.isArray(receipt?.before) ||
+        !Array.isArray(receipt?.after)) return null;
+
+    const current = _snapshotAbsoluteBookHistory(
+      history, itemId
+    );
+
+    const events = entries =>
+      entries.map(entry => entry.event);
+
+    // No sobrescribir operaciones posteriores del mismo libro.
+    if (JSON.stringify(events(current)) !==
+        JSON.stringify(events(receipt.after))) return null;
+
+    const belongs = event =>
+      String(event?.itemId || "") === itemId &&
+      event?.contentType === "book";
+
+    if (!receipt.before.every(entry =>
+      Number.isSafeInteger(entry.index) &&
+      entry.index >= 0 &&
+      belongs(entry.event)
+    )) return null;
+
+    const restored = history.filter(event => !belongs(event));
+
+    for (const entry of receipt.before) {
+      restored.splice(
+        Math.min(entry.index, restored.length),
+        0,
+        JSON.parse(JSON.stringify(entry.event))
+      );
+    }
+
+    return restored;
+  }
+  // FIN QA-1437F: progreso absoluto de lectura.
+
+  function _commitLocalUndoableUpdate(
+    state,
+    idx,
+    prev,
+    next,
+    updatedItem
+  ) {
+    const token = _newLocalUndoId();
+    const ownerId = _normalizeDataId(state.user?.id);
+
+    if (!token || !ownerId) return null;
+
+    if (
+      updatedItem.expectedUpdatedAt !== undefined &&
+      updatedItem.expectedUpdatedAt !== prev.updatedAt
+    ) {
+      throw _makeApiError("stale_library_update", 409);
+    }
+
+    const draft = JSON.parse(JSON.stringify(state));
+    const previous = JSON.parse(JSON.stringify(prev));
+    const item = JSON.parse(JSON.stringify(next));
+
+    const itemId = _normalizeDataId(item.id);
+
+    const previousTime = Date.parse(prev.updatedAt);
+
+    const nowIso = new Date(
+      Math.max(
+        Date.now(),
+        Number.isFinite(previousTime)
+          ? previousTime + 1
+          : 0
+      )
+    ).toISOString();
+
+    item.updatedAt = nowIso;
+
+    const completedBefore =
+      Number(prev.progress || 0) >= 100 ||
+      prev.status === "completed";
+
+    const completedAfter =
+      Number(item.progress || 0) >= 100 ||
+      item.status === "completed";
+
+    const justCompleted =
+      !completedBefore && completedAfter;
+
+    const series = updatedItem.activityPayload;
+
+    const validSeries =
+      item.type === "serie" &&
+      Number.isSafeInteger(Number(series?.season)) &&
+      Number(series.season) > 0 &&
+      Number.isSafeInteger(Number(series?.episode)) &&
+      Number(series.episode) > 0;
+
+    const activityIds = [];
+    const consumptionIds = [];
+    const notificationIds = [];
+
+    for (const key of [
+      "activities",
+      "consumptionHistory",
+      "notifications"
+    ]) {
+      if (!Array.isArray(draft[key])) {
+        draft[key] = [];
+      }
+    }
+
+    let readingPlan = null;
+    let readingBefore = null;
+
+    if (updatedItem.bookProgressMode === "absolute") {
+      readingPlan = _planAbsoluteBookProgress({
+        itemId,
+        previousPages: Number(prev.meta?.pagesRead ?? 0),
+        nextPages: item.meta.pagesRead,
+        previousCompleted: completedBefore,
+        nextCompleted: completedAfter,
+        history: draft.consumptionHistory
+      });
+
+      if (readingPlan.changed) {
+        readingBefore = _snapshotAbsoluteBookHistory(
+          draft.consumptionHistory, itemId
+        );
+      }
+
+      draft.consumptionHistory = readingPlan.history;
+    }
+
+    function appendConsumption(eventType, meta = {}) {
+      const id = _newLocalUndoId();
+
+      if (!id) throw new Error("local_receipt_unavailable");
+
+      draft.consumptionHistory.unshift({
+        id,
+        itemId,
+        contentType: item.type,
+        itemSnapshot: {
+          title: String(item.title || "").trim().slice(0, 120),
+          source: String(item.source || "").trim().slice(0, 80),
+          externalId: String(item.externalId || "").trim().slice(0, 200)
+        },
+        eventType,
+        occurredAt: nowIso,
+        meta
+      });
+
+      consumptionIds.push(id);
+    }
+
+    const payload = readingPlan
+      ? readingPlan.pagesToAdd > 0
+        ? {
+            eventType: "pages_read",
+            pages: readingPlan.pagesToAdd
+          }
+        : null
+      : updatedItem.consumptionPayload;
+
+    if (payload?.eventType === "pages_read") {
+      if (
+        prev.type !== "book" ||
+        item.type !== "book" ||
+        !Number.isSafeInteger(payload.pages) ||
+        payload.pages <= 0
+      ) {
+        throw _makeApiError("invalid_consumption_event", 400);
+      }
+
+      appendConsumption("pages_read", {
+        pages: payload.pages
+      });
+    }
+
+    if (
+      item.type === "game" &&
+      payload?.eventType === "played" &&
+      Number.isFinite(Number(payload.durationHours)) &&
+      Number(payload.durationHours) > 0
+    ) {
+      appendConsumption("played", {
+        durationHours: Number(payload.durationHours)
+      });
+    }
+
+    if (validSeries) {
+      appendConsumption("episode_watched", {
+        season: Number(series.season),
+        episode: Number(series.episode)
+      });
+    }
+
+    if (justCompleted) {
+      if (item.type === "book") {
+        appendConsumption("read_completed");
+      } else if (item.type === "game") {
+        appendConsumption("completed");
+      } else if (item.type === "pelicula") {
+        appendConsumption("watched");
+      }
+    }
+
+    const activityType = justCompleted
+      ? "completed"
+      : validSeries ||
+        (
+          Number(item.progress || 0) > 0 &&
+          Number(item.progress || 0) !== Number(prev.progress || 0)
+        )
+        ? "progress"
+        : "";
+
+    if (activityType) {
+      const id = _newLocalUndoId();
+
+      if (!id) throw new Error("local_receipt_unavailable");
+
+      const activityPayload = {
+        progress: Number(item.progress || 0)
+      };
+
+      if (validSeries) {
+        activityPayload.season = Number(series.season);
+        activityPayload.episode = Number(series.episode);
+      }
+
+      draft.activities.push({
+        id,
+        userId: ownerId,
+        type: activityType,
+        targetType: "library_item",
+        targetId: itemId,
+        minutes: 20,
+        payload: activityPayload,
+        createdAt: nowIso
+      });
+
+      activityIds.push(id);
+    }
+
+    if (
+      activityType ||
+      consumptionIds.length > 0 ||
+      updatedItem.lastActivityAt
+    ) {
+      item.lastActivityAt = nowIso;
+    }
+
+    // La invitacion a valorar forma parte de la misma escritura.
+    const hasRating = (
+      Array.isArray(draft.opinions) ? draft.opinions : []
+    ).some(opinion =>
+      _normalizeDataId(opinion?.itemId) === itemId &&
+      opinion.contentType === item.type &&
+      Number.isInteger(opinion.rating) &&
+      opinion.rating >= 1 &&
+      opinion.rating <= 5
+    );
+
+    const hasPrompt = draft.notifications.some(
+      notification =>
+        notification?.action === "rate_content" &&
+        _normalizeDataId(notification.itemId) === itemId &&
+        notification.contentType === item.type
+    );
+
+    if (
+      justCompleted &&
+      !hasRating &&
+      !hasPrompt &&
+      ["book", "game", "serie", "pelicula"].includes(item.type)
+    ) {
+      const id = _newLocalUndoId();
+
+      if (!id) throw new Error("local_receipt_unavailable");
+
+      const english = _getCurrentUiLang() === "en";
+
+      draft.notifications.unshift({
+        id,
+        title: english
+          ? `You've finished ${item.title}`
+          : `Has terminado ${item.title}`,
+        text: english
+          ? "What did you think?"
+          : "¿Qué te ha parecido?",
+        color: "#2563eb",
+        icon: "check",
+        action: "rate_content",
+        itemId,
+        contentType: item.type,
+        time: "Ahora",
+        createdAt: nowIso
+      });
+
+      notificationIds.push(id);
+    }
+
+    draft.library[idx] = item;
+
+    // Una sola escritura del contenido y todos sus registros.
+    FakeBackend.saveState(draft);
+
+    const saved = _safeState();
+
+    const persisted = saved.library.find(
+      entry => _normalizeDataId(entry?.id) === itemId
+    );
+
+    if (
+      !persisted ||
+      _normalizeDataId(saved.user?.id) !== ownerId ||
+      persisted.updatedAt !== item.updatedAt
+    ) {
+      _emitDataChanged({
+        kind: "library",
+        action: "update",
+        itemId
+      });
+
+      return { ok: true, item };
+    }
+
+    _pruneLocalUndoReceipts();
+
+    while (_localUndoReceipts.size >= 128) {
+      _localUndoReceipts.delete(
+        _localUndoReceipts.keys().next().value
+      );
+    }
+
+    _localUndoReceipts.set(token, {
+      ownerId,
+      itemId,
+      previous,
+      fingerprint: JSON.stringify(persisted),
+      expiresAt: Date.now() + 120000,
+      activityIds,
+      consumptionIds,
+      notificationIds
+    });
+
+    if (readingBefore) {
+      _localUndoReceipts.get(token).readingUndo = {
+        before: readingBefore,
+        after: _snapshotAbsoluteBookHistory(
+          saved.consumptionHistory, itemId
+        )
+      };
+    }
+
+    _emitDataChanged({
+      kind: "library",
+      action: "update",
+      itemId
+    });
+
+    return {
+      ok: true,
+      item: persisted,
+      undoToken: token
+    };
+  }
+
+  function _undoLocalLibraryUpdate(itemId, token) {
+    _pruneLocalUndoReceipts();
+
+    const receipt = _localUndoReceipts.get(token);
+
+    const unavailable = () => ({
+      ok: false,
+      reason: "undo_unavailable"
+    });
+
+    if (!receipt || receipt.itemId !== itemId) {
+      return unavailable();
+    }
+
+    const state = _safeState();
+
+    if (
+      _normalizeDataId(state.user?.id) !== receipt.ownerId ||
+      !Array.isArray(state.library)
+    ) {
+      return unavailable();
+    }
+
+    const idx = state.library.findIndex(
+      item => _normalizeDataId(item?.id) === itemId
+    );
+
+    if (
+      idx < 0 ||
+      JSON.stringify(state.library[idx]) !== receipt.fingerprint
+    ) {
+      return unavailable();
+    }
+
+    if (
+      state.library.some(item =>
+        _normalizeDataId(item?.id) !== itemId &&
+        _isSameLibraryIdentity(item, receipt.previous)
+      )
+    ) {
+      return unavailable();
+    }
+
+    const draft = JSON.parse(JSON.stringify(state));
+
+    const previousTime = Date.parse(
+      draft.library[idx].updatedAt
+    );
+
+    if (!Number.isFinite(previousTime)) {
+      return unavailable();
+    }
+
+    const restored = {
+      ...JSON.parse(JSON.stringify(receipt.previous)),
+      updatedAt: new Date(
+        Math.max(Date.now(), previousTime + 1)
+      ).toISOString()
+    };
+
+    function retain(entries, ids, belongs) {
+      const authorized = new Set(ids);
+
+      return (Array.isArray(entries) ? entries : [])
+        .filter(entry => !(
+          entry &&
+          belongs(entry) &&
+          authorized.has(String(entry.id || ""))
+        ));
+    }
+
+    draft.library[idx] = restored;
+
+    draft.activities = retain(
+      draft.activities,
+      receipt.activityIds,
+      entry => _normalizeDataId(entry.targetId) === itemId
+    );
+
+    draft.consumptionHistory = retain(
+      draft.consumptionHistory,
+      receipt.consumptionIds,
+      entry => _normalizeDataId(entry.itemId) === itemId
+    );
+
+    if (receipt.readingUndo) {
+      const restoredHistory = _restoreAbsoluteBookHistory(
+        state.consumptionHistory,
+        itemId,
+        receipt.readingUndo
+      );
+
+      if (!restoredHistory) return unavailable();
+
+      draft.consumptionHistory = restoredHistory;
+    }
+
+    draft.notifications = retain(
+      draft.notifications,
+      receipt.notificationIds,
+      entry =>
+        entry.action === "rate_content" &&
+        _normalizeDataId(entry.itemId) === itemId
+    );
+
+    const removedActivities =
+      (Array.isArray(state.activities)
+        ? state.activities.length
+        : 0) - draft.activities.length;
+
+    const removedConsumption =
+      (Array.isArray(state.consumptionHistory)
+        ? state.consumptionHistory.length
+        : 0) - draft.consumptionHistory.length;
+
+    if (
+      (removedActivities > 0 || removedConsumption > 0) &&
+      draft.user
+    ) {
+      const correction = _getUndoStreakCorrection(
+        draft.user.lastStreakNotified,
+        draft.activities,
+        new Date(Date.now()),
+        draft.consumptionHistory
+      );
+
+      if (correction !== null) {
+        draft.user.lastStreakNotified = correction;
+      }
+    }
+
+    // Si falla la escritura, el recibo no se consume.
+    FakeBackend.saveState(draft);
+
+    _localUndoReceipts.delete(token);
+
+    _emitDataChanged({
+      kind: "library",
+      action: "undo",
+      itemId
+    });
+
+    return {
+      ok: true,
+      item: restored
+    };
+  }
+
   async function updateLibraryItem(updatedItem, { logActivity = true } = {}) {
     if (!updatedItem?.id) return { ok: false, reason: "missing_id" };
     const itemId = _normalizeDataId(updatedItem.id);
@@ -7484,6 +9033,35 @@ if (externalSignal?.aborted) {
       const item = _extractLibraryMutationItem(res, "invalid_update_response", itemId);
 
       _emitDataChanged({ kind: "library", action: "update", itemId });
+
+      if (
+        logActivity === true &&
+        updatedItem.includeUndoReceipt === true
+      ) {
+        try {
+          await maybeNotifyStreak();
+        } catch (_) {
+          // El contenido ya se ha guardado correctamente.
+        }
+      }
+
+      // HOME-04B3B.4: el recibo no forma parte del contenido.
+      const receipt = res?.undoReceipt;
+
+      if (
+        updatedItem.includeUndoReceipt === true &&
+        logActivity === true &&
+        receipt?.itemId === itemId &&
+        receipt.updatedAt === item.updatedAt &&
+        typeof receipt.token === "string" &&
+        /^[a-f0-9]{64}$/.test(receipt.token)
+      ) {
+        return {
+          ok: true,
+          item,
+          undoToken: receipt.token
+        };
+      }
 
       return { ok: true, item };
     }
@@ -7649,6 +9227,92 @@ if (externalSignal?.aborted) {
       next.status = "completed";
     }
 
+    // QA-1437H: guardado absoluto atomico, sin fallback.
+    if (Object.prototype.hasOwnProperty.call(
+      updatedItem, "bookProgressMode"
+    )) {
+      const pages = updatedItem.meta?.pagesRead;
+      const total = updatedItem.meta?.totalPages;
+
+      if (updatedItem.bookProgressMode !== "absolute" ||
+          prev.type !== "book" ||
+          next.type !== "book" ||
+          !logActivity ||
+          updatedItem.consumptionPayload != null ||
+          !Number.isSafeInteger(pages) ||
+          pages < 0 ||
+          !Number.isSafeInteger(total) ||
+          total <= 0 ||
+          pages > total) {
+        throw _makeApiError("invalid_book_progress", 400);
+      }
+
+      next.meta.pagesRead = pages;
+      next.meta.totalPages = total;
+      next.progress = (pages / total) * 100;
+      next.status = pages === total
+        ? "completed"
+        : pages === 0
+          ? "not_started"
+          : "reading";
+
+      if (typeof FakeBackend === "undefined") {
+        throw _makeApiError("local_receipt_unavailable", 409);
+      }
+
+      const committed = _commitLocalUndoableUpdate(
+        state, idx, prev, next, updatedItem
+      );
+
+      if (!committed) {
+        throw _makeApiError("local_receipt_unavailable", 409);
+      }
+
+      try {
+        await maybeNotifyStreak();
+      } catch (_) {}
+
+      if (updatedItem.includeUndoReceipt !== true) {
+        if (committed.undoToken) {
+          _localUndoReceipts.delete(committed.undoToken);
+        }
+
+        return { ok: true, item: committed.item };
+      }
+
+      return committed;
+    }
+
+    const explicitReadingSession = logActivity &&
+      updatedItem?.consumptionPayload?.eventType === "pages_read";
+    const sessionPages = updatedItem?.consumptionPayload?.pages;
+    if (explicitReadingSession && (prev.type !== "book" || next.type !== "book" ||
+        !Number.isSafeInteger(sessionPages) || sessionPages <= 0)) {
+      throw _makeApiError("invalid_consumption_event", 400);
+    }
+
+    if (
+      logActivity === true &&
+      updatedItem.includeUndoReceipt === true &&
+      typeof FakeBackend !== "undefined"
+    ) {
+      const committed = _commitLocalUndoableUpdate(
+        state,
+        idx,
+        prev,
+        next,
+        updatedItem
+      );
+
+      if (committed) {
+        try {
+          await maybeNotifyStreak();
+        } catch (_) {}
+
+        return committed;
+      }
+    }
+
     state.library[idx] = next;
 
     const prevCompleted =
@@ -7686,6 +9350,42 @@ if (externalSignal?.aborted) {
       FakeBackend.saveState(state);
 
       if (logActivity) {
+        if (explicitReadingSession) {
+          await addConsumptionHistoryEvent({
+            itemId,
+            eventType: "pages_read",
+            occurredAt: activityCreatedAt,
+            meta: { pages: sessionPages }
+          });
+        }
+
+        const explicitGameConsumptionPayload =
+          next.type === "game" &&
+          updatedItem?.consumptionPayload &&
+          typeof updatedItem.consumptionPayload === "object" &&
+          !Array.isArray(updatedItem.consumptionPayload)
+            ? updatedItem.consumptionPayload
+            : null;
+
+        if (
+          explicitGameConsumptionPayload?.eventType === "played" &&
+          Number.isFinite(
+            Number(explicitGameConsumptionPayload.durationHours)
+          ) &&
+          Number(explicitGameConsumptionPayload.durationHours) > 0
+        ) {
+          await addConsumptionHistoryEvent({
+            itemId,
+            eventType: "played",
+            occurredAt: activityCreatedAt,
+            meta: {
+              durationHours: Number(
+                explicitGameConsumptionPayload.durationHours
+              )
+            }
+          });
+        }
+
         const actType =
           pct >= 100 ? "completed" :
           pct > 0 ? "progress" :
@@ -7725,33 +9425,6 @@ if (externalSignal?.aborted) {
               itemId,
               eventType: "read_completed",
               occurredAt: activityCreatedAt
-            });
-          }
-
-          const explicitGameConsumptionPayload =
-            next.type === "game" &&
-            updatedItem?.consumptionPayload &&
-            typeof updatedItem.consumptionPayload === "object" &&
-            !Array.isArray(updatedItem.consumptionPayload)
-              ? updatedItem.consumptionPayload
-              : null;
-
-          if (
-            explicitGameConsumptionPayload?.eventType === "played" &&
-            Number.isFinite(
-              Number(explicitGameConsumptionPayload.durationHours)
-            ) &&
-            Number(explicitGameConsumptionPayload.durationHours) > 0
-          ) {
-            await addConsumptionHistoryEvent({
-              itemId,
-              eventType: "played",
-              occurredAt: activityCreatedAt,
-              meta: {
-                durationHours: Number(
-                  explicitGameConsumptionPayload.durationHours
-                )
-              }
             });
           }
 
@@ -7819,6 +9492,73 @@ if (externalSignal?.aborted) {
     _emitDataChanged({ kind: "library", action: "update", itemId });
 
     return { ok: true, item: next };
+  }
+
+  // Restauracion exacta; nunca recurrir al borrado por fechas.
+  async function undoLibraryUpdate(itemId, token) {
+    const normalizedItemId = _normalizeDataId(itemId);
+
+    if (
+      !normalizedItemId ||
+      typeof token !== "string" ||
+      !/^[a-f0-9]{64}$/.test(token)
+    ) {
+      return {
+        ok: false,
+        reason: "undo_unavailable"
+      };
+    }
+
+    if (!_isHttp()) {
+      if (typeof FakeBackend === "undefined") {
+        return {
+          ok: false,
+          reason: "undo_unavailable"
+        };
+      }
+
+      return _undoLocalLibraryUpdate(
+        normalizedItemId,
+        token
+      );
+    }
+
+    const res = await _httpJson(
+      "POST",
+      `/library/${encodeURIComponent(normalizedItemId)}/undo`,
+      { token }
+    );
+
+    if (res?.ok !== true) {
+      throw _makeApiError("invalid_undo_response", 502);
+    }
+
+    const item = _extractLibraryMutationItem(
+      res,
+      "invalid_undo_response",
+      normalizedItemId
+    );
+
+    _emitDataChanged({
+      kind: "library",
+      action: "undo",
+      itemId: normalizedItemId
+    });
+
+    if ([
+      res?.removed?.activities,
+      res?.removed?.consumption
+    ].some(count => Number.isSafeInteger(count) && count > 0)) {
+      await _reconcileHttpUndoStreak(
+        res.removed.activities,
+        res.removed.consumption
+      );
+    }
+
+    return {
+      ok: true,
+      item
+    };
   }
 
   async function deleteLibraryItem(itemId) {
@@ -8130,6 +9870,127 @@ if (externalSignal?.aborted) {
 
   // === QUÉ HAY DE NUEVO: estado de versión vista ===
 
+  // NEW-01B: abandonar definitivamente la bienvenida.
+  async function skipHomeOnboarding() {
+    if (!_isHttp()) {
+      return {
+        variant: "habitual"
+      };
+    }
+
+    const response = await _httpJson(
+      "PATCH",
+      "/user/ui/home-onboarding",
+      { action: "skip" }
+    );
+
+    if (response?.variant !== "habitual") {
+      throw new Error(
+        "invalid_home_onboarding_skip_response"
+      );
+    }
+
+    return {
+      variant: "habitual"
+    };
+  }
+
+  // NEW-01: estado de bienvenida persistido por cuenta.
+  async function getHomeOnboardingState() {
+    if (!_isHttp()) {
+      return {
+        variant: "habitual"
+      };
+    }
+
+    const response = await _httpJson(
+      "GET",
+      "/user/ui/home-onboarding"
+    );
+
+    if (
+      !response ||
+      !["new", "habitual"].includes(response.variant)
+    ) {
+      throw new Error(
+        "invalid_home_onboarding_response"
+      );
+    }
+
+    return {
+      variant: response.variant
+    };
+  }
+
+  async function getHomeOnboardingSteps() {
+    if (!_isHttp()) {
+      return { variant: "habitual" };
+    }
+
+    const response = await _httpJson(
+      "GET",
+      "/user/ui/home-onboarding/steps"
+    );
+
+    if (response?.variant === "habitual") {
+      return { variant: "habitual" };
+    }
+
+    const steps = response?.steps;
+
+    if (
+      response?.variant !== "new" ||
+      !steps ||
+      typeof steps !== "object" ||
+      Array.isArray(steps) ||
+      steps.email !== true ||
+      typeof steps.library !== "boolean" ||
+      typeof steps.import !== "boolean" ||
+      typeof steps.privacy !== "boolean" ||
+      !Number.isSafeInteger(response.libraryCount) ||
+      response.libraryCount < 0 ||
+      steps.library !== (response.libraryCount >= 5) ||
+      response.total !== 4
+    ) {
+      throw new Error(
+        "invalid_home_onboarding_steps_response"
+      );
+    }
+
+    const normalized = {
+      email: steps.email,
+      library: steps.library,
+      import: steps.import,
+      privacy: steps.privacy
+    };
+
+    const completed = Object.values(normalized)
+      .filter(value => value === true).length;
+
+    const requiredComplete =
+      normalized.email &&
+      normalized.library &&
+      normalized.privacy;
+
+    if (
+      response.completed !== completed ||
+      response.requiredComplete !== requiredComplete
+    ) {
+      throw new Error(
+        "invalid_home_onboarding_steps_response"
+      );
+    }
+
+    return {
+      variant: "new",
+      steps: normalized,
+      libraryCount: response.libraryCount,
+      completed,
+      total: 4,
+      requiredComplete
+    };
+  }
+
   async function getWhatsNewUIState() {
     if (_isHttp()) {
       return _httpJson(
@@ -8390,6 +10251,100 @@ if (externalSignal?.aborted) {
   }
 
   // === DASHBOARD HOME: métricas ===
+  // HOME-04A: consumo registrado durante la semana civil local.
+  // No utiliza porcentajes, estimaciones ni actividades sinteticas.
+  function _buildHomeWeeklyConsumptionStats(history, now = new Date()) {
+    if (!Array.isArray(history) || !Number.isFinite(now.getTime())) {
+      throw new TypeError("invalid_weekly_consumption_input");
+    }
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    const seen = new Set();
+    let episodesWatched = 0;
+    let moviesWatched = 0;
+    let knownPagesRead = 0;
+    let pagesTotalUnsafe = false;
+    let hasUnquantifiedReading = false;
+    let knownGameHours = 0;
+    let gameSessionsWithoutDuration = 0;
+
+    for (const event of history) {
+      if (!event || typeof event !== "object") continue;
+      const id = typeof event.id === "string" ? event.id.trim() : "";
+      const itemId = typeof event.itemId === "string" ? event.itemId.trim() : "";
+      const occurredAt = typeof event.occurredAt === "string"
+        ? new Date(event.occurredAt) : new Date(NaN);
+      if (!id || !itemId || !Number.isFinite(occurredAt.getTime()) ||
+          occurredAt < start || occurredAt >= end || occurredAt > now || seen.has(id)) continue;
+
+      if (event.contentType === "serie" && event.eventType === "episode_watched") {
+        const { season, episode } = event.meta || {};
+        if (!Number.isSafeInteger(season) || season <= 0 ||
+            !Number.isSafeInteger(episode) || episode <= 0) continue;
+        episodesWatched += 1;
+      } else if (event.contentType === "pelicula" && event.eventType === "watched") {
+        moviesWatched += 1;
+      } else if (event.contentType === "book" && event.eventType === "read_completed") {
+        hasUnquantifiedReading = true;
+      } else if (event.contentType === "book" && event.eventType === "pages_read") {
+        const pages = event.meta?.pages;
+        if (!Number.isSafeInteger(pages) || pages <= 0) {
+          hasUnquantifiedReading = true;
+          continue;
+        }
+        if (Number.isSafeInteger(knownPagesRead + pages)) {
+          knownPagesRead += pages;
+        } else {
+          pagesTotalUnsafe = true;
+        }
+      } else if (event.contentType === "game" && event.eventType === "played") {
+        const hours = event.meta?.durationHours;
+        if (Number.isFinite(hours) && hours > 0 && Number.isFinite(knownGameHours + hours)) {
+          knownGameHours += hours;
+        } else {
+          gameSessionsWithoutDuration += 1;
+        }
+      } else {
+        continue;
+      }
+      seen.add(id);
+    }
+
+    return {
+      weekStart: start.toISOString(),
+      weekEndExclusive: end.toISOString(),
+      episodesWatched,
+      // Cero registros cuantificados equivale a cero,
+      // salvo que exista lectura historica no cuantificable.
+      pagesRead: pagesTotalUnsafe ||
+        (hasUnquantifiedReading && knownPagesRead === 0)
+        ? null
+        : knownPagesRead,
+      gameHours: gameSessionsWithoutDuration ? null : knownGameHours,
+      knownGameHours,
+      gameSessionsWithoutDuration,
+      moviesWatched
+    };
+  }
+
+  async function getHomeWeeklyConsumptionStats(now = new Date()) {
+    let history;
+    if (_isHttp()) {
+      // Mismo endpoint autenticado de historial; respuesta estricta para no confundir fallo y cero.
+      const res = await _httpJson("GET", "/consumption-history");
+      history = Array.isArray(res) ? res : res?.consumptionHistory;
+      if (!Array.isArray(history)) throw new TypeError("invalid_consumption_history_response");
+    } else {
+      const state = _safeState();
+      history = state.consumptionHistory ?? [];
+      if (!Array.isArray(history)) throw new TypeError("invalid_consumption_history_response");
+    }
+    return _buildHomeWeeklyConsumptionStats(history, now);
+  }
+
   async function getHomeStats() {
     let library = [];
     let activities = [];
@@ -8536,6 +10491,242 @@ if (externalSignal?.aborted) {
     };
   }
 
+
+  // HOME-05A: calendario y rachas desde registros reales.
+  function _buildHomeConsistencyStats(
+    activities,
+    consumptionHistory,
+    now = new Date()
+  ) {
+    if (
+      !Array.isArray(activities) ||
+      !Array.isArray(consumptionHistory) ||
+      !now ||
+      typeof now.getTime !== "function" ||
+      !Number.isFinite(now.getTime())
+    ) {
+      throw new TypeError("invalid_consistency_history");
+    }
+
+    const DAY_MS = 86400000;
+
+    // Convertir una fecha civil local en un ordinal.
+    // No dividir timestamps locales entre 24 horas:
+    // eso produciria errores con cambios de horario.
+    function civilDay(date) {
+      const utc = new Date(0);
+
+      utc.setUTCFullYear(
+        date.getFullYear(),
+        date.getMonth(),
+        date.getDate()
+      );
+
+      utc.setUTCHours(0, 0, 0, 0);
+
+      return utc.getTime() / DAY_MS;
+    }
+
+    function dayKey(ordinal) {
+      return new Date(
+        ordinal * DAY_MS
+      ).toISOString().slice(0, 10);
+    }
+
+    const activeDays = new Set();
+    const today = civilDay(now);
+
+    function registerDay(timestamp) {
+      if (
+        typeof timestamp !== "string" ||
+        !timestamp.trim()
+      ) {
+        return;
+      }
+
+      const date = new Date(timestamp);
+
+      if (
+        !Number.isFinite(date.getTime()) ||
+        date.getTime() > now.getTime()
+      ) {
+        return;
+      }
+
+      activeDays.add(civilDay(date));
+    }
+
+    // Avances y finalizaciones registrados.
+    // Retomar por si solo no cuenta como consumo.
+    for (const activity of activities) {
+      if (
+        !activity ||
+        !["progress", "completed"].includes(activity.type) ||
+        !String(activity.targetId || "").trim()
+      ) {
+        continue;
+      }
+
+      registerDay(activity.createdAt);
+    }
+
+    // Consumo explicito, incluso sin cambio de porcentaje.
+    for (const event of consumptionHistory) {
+      if (
+        !event ||
+        typeof event.id !== "string" ||
+        !event.id.trim() ||
+        typeof event.itemId !== "string" ||
+        !event.itemId.trim()
+      ) {
+        continue;
+      }
+
+      let valid = false;
+
+      switch (event.contentType) {
+        case "serie":
+          valid =
+            event.eventType === "episode_watched" &&
+            Number.isSafeInteger(event.meta?.season) &&
+            event.meta.season > 0 &&
+            Number.isSafeInteger(event.meta?.episode) &&
+            event.meta.episode > 0;
+          break;
+
+        case "book":
+          valid =
+            event.eventType === "read_completed" ||
+            (
+              event.eventType === "pages_read" &&
+              Number.isSafeInteger(event.meta?.pages) &&
+              event.meta.pages > 0
+            );
+          break;
+
+        case "game":
+          // Una sesion antigua puede ser valida aunque
+          // no tenga una duracion conocida.
+          valid = ["played", "completed"]
+            .includes(event.eventType);
+          break;
+
+        case "pelicula":
+          valid = event.eventType === "watched";
+          break;
+      }
+
+      if (valid) {
+        registerDay(event.occurredAt);
+      }
+    }
+
+    // Racha actual: conservar la regla existente,
+    // comenzar el recuento desde hoy.
+    let currentStreak = 0;
+    let cursor = today;
+
+    while (activeDays.has(cursor)) {
+      currentStreak++;
+      cursor--;
+    }
+
+    // Record de dias consecutivos de todo el historial
+    // disponible, no solo de la semana actual.
+    const orderedDays = [...activeDays].sort(
+      (a, b) => a - b
+    );
+
+    let longestStreak = 0;
+    let run = 0;
+    let previousDay = null;
+
+    for (const day of orderedDays) {
+      run = previousDay !== null &&
+        day === previousDay + 1
+          ? run + 1
+          : 1;
+
+      longestStreak = Math.max(longestStreak, run);
+
+      previousDay = day;
+    }
+
+    // Lunes como primer dia de la semana civil local.
+    const monday = today - ((now.getDay() + 6) % 7);
+
+    const days = Array.from(
+      { length: 7 },
+      (_, index) => {
+        const day = monday + index;
+
+        return {
+          date: dayKey(day),
+          active: activeDays.has(day),
+          today: day === today,
+          future: day > today
+        };
+      }
+    );
+
+    return {
+      weekStart: dayKey(monday),
+      weekEnd: dayKey(monday + 6),
+      currentStreak,
+      longestStreak,
+      activeDaysThisWeek: days.filter(
+        day => day.active
+      ).length,
+      days
+    };
+  }
+
+  async function getHomeConsistencyStats(now = new Date()) {
+    let activities;
+    let history;
+
+    if (_isHttp()) {
+      const [activityResponse, historyResponse] =
+        await Promise.all([
+          _httpJson("GET", "/activities"),
+          _httpJson("GET", "/consumption-history")
+        ]);
+
+      activities = Array.isArray(activityResponse)
+        ? activityResponse
+        : activityResponse?.activities;
+
+      history = Array.isArray(historyResponse)
+        ? historyResponse
+        : historyResponse?.consumptionHistory;
+
+      // Una respuesta incorrecta no es un historial vacio.
+      if (
+        !Array.isArray(activities) ||
+        !Array.isArray(history)
+      ) {
+        throw new Error("invalid_consistency_response");
+      }
+    } else {
+      const state = _safeState();
+
+      activities = state.activities ?? [];
+      history = state.consumptionHistory ?? [];
+
+      if (
+        !Array.isArray(activities) ||
+        !Array.isArray(history)
+      ) {
+        throw new Error("invalid_consistency_response");
+      }
+    }
+
+    return _buildHomeConsistencyStats(
+      activities,
+      history,
+      now
+    );
+  }
 
   // === DASHBOARD HOME: última actividad ===
   async function getLastActivityDetailed() {
@@ -8903,46 +11094,163 @@ if (externalSignal?.aborted) {
   }
 
   // Backlog
-  async function getBacklogItems(limit = 4, minDays = 5) {
-    const now = new Date();
-    const safeLimit = Math.max(1, Number(limit) || 4);
-    const safeMinDays = Math.max(0, Number(minDays) || 0);
-
-    let library = [];
-    let activities = [];
-
-    if (_isHttp()) {
-      [library, activities] = await Promise.all([
-        getLibrary(),
-        _getHttpActivities()
-      ]);
-    } else {
-      const state = _safeState();
-      library = state.library || [];
-      activities = state.activities || [];
+  // HOME-09: backlog basado en actividad y consumo registrados.
+  function _buildHomeBacklogItems(
+    library,
+    activities,
+    consumptionHistory,
+    limit = 4,
+    minDays = 5,
+    now = new Date()
+  ) {
+    if (
+      !Array.isArray(library) ||
+      !Array.isArray(activities) ||
+      !Array.isArray(consumptionHistory) ||
+      !now ||
+      typeof now.getTime !== "function" ||
+      !Number.isFinite(now.getTime())
+    ) {
+      throw new TypeError("invalid_home_backlog");
     }
+
+    const requestedLimit = Number(limit);
+    const requestedDays = Number(minDays);
+
+    const safeLimit =
+      Number.isSafeInteger(requestedLimit) &&
+      requestedLimit > 0
+        ? requestedLimit
+        : 4;
+
+    const safeMinDays =
+      Number.isSafeInteger(requestedDays) &&
+      requestedDays >= 0
+        ? requestedDays
+        : 5;
 
     const lastActivityMap = new Map();
 
-    activities.forEach((act) => {
-      const targetId = _normalizeDataId(act?.targetId);
-      if (!targetId || !act.createdAt) return;
+    const itemTypes = new Map(
+      library
+        .filter(item => item && _normalizeDataId(item.id))
+        .map(item => [
+          _normalizeDataId(item.id),
+          item.type
+        ])
+    );
 
-      const curr = new Date(act.createdAt);
-      if (Number.isNaN(curr.getTime())) return;
-
-      const prev = lastActivityMap.get(targetId);
-      if (!prev || curr > prev) {
-        lastActivityMap.set(targetId, curr);
+    function validTimestamp(value) {
+      if (
+        typeof value !== "string" ||
+        !value.trim()
+      ) {
+        return null;
       }
-    });
+
+      const time = new Date(value).getTime();
+
+      return Number.isFinite(time) &&
+        time <= now.getTime()
+          ? time
+          : null;
+    }
+
+    function remember(itemId, timestamp) {
+      const id = _normalizeDataId(itemId);
+      const time = validTimestamp(timestamp);
+
+      if (
+        !id ||
+        !itemTypes.has(id) ||
+        time === null
+      ) {
+        return;
+      }
+
+      const previous = lastActivityMap.get(id);
+
+      if (previous === undefined || time > previous) {
+        lastActivityMap.set(id, time);
+      }
+    }
+
+    for (const activity of activities) {
+      if (
+        !activity ||
+        !["progress", "completed"].includes(activity.type) ||
+        (activity.targetType &&
+          activity.targetType !== "library_item")
+      ) {
+        continue;
+      }
+
+      remember(
+        activity.targetId,
+        activity.createdAt
+      );
+    }
+
+    for (const event of consumptionHistory) {
+      if (
+        !event ||
+        typeof event.id !== "string" ||
+        !event.id.trim() ||
+        itemTypes.get(_normalizeDataId(event.itemId)) !==
+          event.contentType
+      ) {
+        continue;
+      }
+
+      const meta = event.meta || {};
+
+      const valid =
+        (
+          event.contentType === "serie" &&
+          event.eventType === "episode_watched" &&
+          Number.isSafeInteger(meta.season) &&
+          meta.season > 0 &&
+          Number.isSafeInteger(meta.episode) &&
+          meta.episode > 0
+        ) ||
+        (
+          event.contentType === "book" &&
+          (
+            event.eventType === "read_completed" ||
+            (
+              event.eventType === "pages_read" &&
+              Number.isSafeInteger(meta.pages) &&
+              meta.pages > 0
+            )
+          )
+        ) ||
+        (
+          event.contentType === "game" &&
+          ["played", "completed"].includes(event.eventType)
+        ) ||
+        (
+          event.contentType === "pelicula" &&
+          event.eventType === "watched"
+        );
+
+      if (!valid) continue;
+
+      remember(
+        event.itemId,
+        event.occurredAt
+      );
+    }
 
     function isActiveLibraryItem(item) {
       const pct = Number(item?.progress ?? 0);
       const status = String(item?.status || "").trim().toLowerCase();
       const type = String(item?.type || "").trim();
 
-      if (type === "pelicula") return false;
+      if (!["serie", "book", "game"].includes(type)) {
+        return false;
+      }
+
+      if (!Number.isFinite(pct) || pct < 0) return false;
       if (pct >= 100 || status === "completed") return false;
 
       return (
@@ -8959,9 +11267,15 @@ if (externalSignal?.aborted) {
       const meta = item.meta || {};
 
       if (item.type === "serie" && meta) {
-        const s = meta.season || 1;
-        const e = meta.episode || 1;
-        return `T${s} · E${e}`;
+        const s = Number(meta.season);
+        const e = Number(meta.episode);
+
+        if (
+          Number.isSafeInteger(s) && s > 0 &&
+          Number.isSafeInteger(e) && e > 0
+        ) {
+          return `T${s} · E${e}`;
+        }
       }
 
       if (item.type === "book") {
@@ -8984,22 +11298,32 @@ if (externalSignal?.aborted) {
     }
 
     const candidates = library
-      .filter(isActiveLibraryItem)
+      .filter(item => item && isActiveLibraryItem(item))
       .map((item) => {
         const itemId = _normalizeDataId(item?.id);
-        if (!itemId) return null;
+        if (
+          !itemId ||
+          typeof item.title !== "string" ||
+          !item.title.trim()
+        ) {
+          return null;
+        }
 
-        const activityDate = lastActivityMap.get(itemId);
-        const fallbackIso = item.lastActivityAt || item.createdAt || "";
-        const fallbackDate = fallbackIso ? new Date(fallbackIso) : null;
+        // La actividad registrada mas reciente prevalece.
+        const dates = [
+          lastActivityMap.get(itemId),
+          validTimestamp(item.lastActivityAt),
+          validTimestamp(item.createdAt)
+        ].filter(value => Number.isFinite(value));
 
-        const lastDate =
-          activityDate ||
-          (fallbackDate && !Number.isNaN(fallbackDate.getTime()) ? fallbackDate : null);
+        // No atribuir una antiguedad ficticia si no hay fecha.
+        if (!dates.length) return null;
 
-        const days = lastDate
-          ? Math.max(0, Math.floor((now - lastDate) / (1000 * 60 * 60 * 24)))
-          : safeMinDays;
+        const lastDate = Math.max(...dates);
+
+        const days = Math.floor(
+          (now.getTime() - lastDate) / 86400000
+        );
 
         if (days < safeMinDays) return null;
 
@@ -9017,9 +11341,86 @@ if (externalSignal?.aborted) {
       })
       .filter(Boolean);
 
-    candidates.sort((a, b) => b.daysSinceLast - a.daysSinceLast);
+    candidates.sort(
+      (a, b) =>
+        b.daysSinceLast - a.daysSinceLast ||
+        a.id.localeCompare(b.id)
+    );
 
-    return candidates.slice(0, safeLimit);
+    const seenIds = new Set();
+    const seenKeys = new Set();
+
+    return candidates.filter(item => {
+      if (seenIds.has(item.id)) return false;
+
+      const identity = typeof window !== "undefined"
+        ? (
+          window.ItemIdentity?.getCanonicalContentKey?.(item) ||
+          window.ItemIdentity?.getNormalizedContentKey?.(item) ||
+          ""
+        )
+        : "";
+
+      if (identity && seenKeys.has(identity)) return false;
+
+      seenIds.add(item.id);
+
+      if (identity) seenKeys.add(identity);
+
+      return true;
+    }).slice(0, safeLimit);
+  }
+
+  async function getBacklogItems(limit = 4, minDays = 5) {
+    let library;
+    let activities;
+    let consumptionHistory;
+
+    if (_isHttp()) {
+      const [
+        libraryResponse,
+        activityResponse,
+        historyResponse
+      ] = await Promise.all([
+        _httpJson("GET", "/library"),
+        _httpJson("GET", "/activities"),
+        _httpJson("GET", "/consumption-history")
+      ]);
+
+      library = Array.isArray(libraryResponse)
+        ? libraryResponse
+        : libraryResponse?.items;
+
+      activities = Array.isArray(activityResponse)
+        ? activityResponse
+        : activityResponse?.activities;
+
+      consumptionHistory = Array.isArray(historyResponse)
+        ? historyResponse
+        : historyResponse?.consumptionHistory;
+    } else {
+      const state = _safeState();
+
+      library = state.library;
+      activities = state.activities ?? [];
+      consumptionHistory = state.consumptionHistory ?? [];
+    }
+
+    if (
+      !Array.isArray(library) ||
+      !Array.isArray(activities) ||
+      !Array.isArray(consumptionHistory)
+    ) {
+      throw new Error("invalid_home_backlog_response");
+    }
+
+    return _buildHomeBacklogItems(
+      library,
+      activities,
+      consumptionHistory,
+      limit,
+      minDays
+    );
   }
 
   // === DASHBOARD HOME: sugerencias ===
@@ -9208,7 +11609,10 @@ if (externalSignal?.aborted) {
     }).filter(Boolean);
   }
 
-  async function applyQuickProgress(itemId) {
+  async function applyQuickProgress(
+    itemId,
+    { includeUndoReceipt = false } = {}
+  ) {
 
     if (itemId == null) {
       return { ok: false, reason: "missing_id" };
@@ -9225,6 +11629,22 @@ if (externalSignal?.aborted) {
       return { ok: false, reason: "item_not_found" };
     }
 
+    const now = new Date();
+
+    const previousActivity = Date.parse(
+      item.lastActivityAt ||
+      item.updatedAt ||
+      item.createdAt ||
+      ""
+    );
+
+    const daysSinceLast = Number.isFinite(previousActivity)
+      ? Math.max(
+          0,
+          Math.floor((now.getTime() - previousActivity) / 86400000)
+        )
+      : 0;
+
     const prevProgress = Number(item.progress || 0);
     const seriesPatch = item.type === "serie"
       ? _buildSeriesQuickProgressPatch(item)
@@ -9233,6 +11653,7 @@ if (externalSignal?.aborted) {
     let meta = seriesPatch ? seriesPatch.meta : { ...(item.meta || {}) };
     let nextStatus = seriesPatch ? seriesPatch.status : item.status;
     let deltaLabel = seriesPatch?.deltaLabel || "";
+    let absoluteBookProgress = false;
 
     switch (item.type) {
 
@@ -9253,10 +11674,15 @@ if (externalSignal?.aborted) {
         const total = Number(meta.totalPages || 0);
         const prevPages = Number(meta.pagesRead || 0);
 
-        if (total > 0) {
-          const nextPages = Math.min(total, prevPages + 20);
+        if (Number.isSafeInteger(total) && total > 0 &&
+            Number.isSafeInteger(prevPages) && prevPages >= 0 &&
+            prevPages <= total) {
+          const nextPages = prevPages + Math.min(20, total - prevPages);
           meta.pagesRead = nextPages;
-          nextProgress = Math.round((nextPages / total) * 100);
+          meta.totalPages = total;
+          nextProgress = (nextPages / total) * 100;
+          nextStatus = nextPages === total ? "completed" : "reading";
+          absoluteBookProgress = true;
           deltaLabel = `${nextPages}/${total} ${_t("library_pages", null, "páginas")}`;
         } else {
           nextProgress = Math.min(100, prevProgress + 5);
@@ -9287,6 +11713,21 @@ if (externalSignal?.aborted) {
       ...(seriesPatch?.activityPayload ? { activityPayload: seriesPatch.activityPayload } : {})
     };
 
+    if (absoluteBookProgress) {
+      delete updatedItem.consumptionPayload;
+      updatedItem.bookProgressMode = "absolute";
+      updatedItem.expectedUpdatedAt = item.updatedAt;
+      updatedItem.lastActivityAt = now.toISOString();
+    }
+
+    if (includeUndoReceipt === true) {
+      updatedItem.includeUndoReceipt = true;
+      updatedItem.expectedUpdatedAt = item.updatedAt;
+
+      // No heredar la fecha de una actividad anterior.
+      updatedItem.lastActivityAt = now.toISOString();
+    }
+
     const result = await updateLibraryItem(updatedItem, { logActivity: true });
     if (!result?.ok) {
       return result || { ok: false, reason: "update_failed" };
@@ -9298,7 +11739,13 @@ if (externalSignal?.aborted) {
       prevProgress,
       nextProgress,
       justCompleted,
-      deltaLabel: justCompleted ? _t("library_status_completed", null, "Completado") : deltaLabel
+      deltaLabel: justCompleted ? _t("library_status_completed", null, "Completado") : deltaLabel,
+      ...(includeUndoReceipt === true ? {
+        daysSinceLast,
+        ...(result.undoToken ? {
+          undoToken: result.undoToken
+        } : {})
+      } : {})
     };
 
   }
@@ -9343,6 +11790,8 @@ if (externalSignal?.aborted) {
     acceptFollowRequest,
     rejectFollowRequest,
     getRecommendations,
+    getHomeRecommendations,
+    getHomeRecentActivity,
     resolveRecommendation,
     getUserFavorites,
     addUserFavorite,
@@ -9355,6 +11804,8 @@ if (externalSignal?.aborted) {
     // explorar
     getExploreFeed,
     getExploreDismissed,
+    getHomeTrendingLibrary,
+    getHomeWeeklyTrending,
     getWeeklyFeaturedExploreFeed,
     dismissExploreItem,
     clearExploreDismissed,
@@ -9368,6 +11819,9 @@ if (externalSignal?.aborted) {
     setLibraryUIState,
     getListsUIState,
     setListsUIState,
+    getHomeOnboardingState,
+    skipHomeOnboarding,
+    getHomeOnboardingSteps,
     getWhatsNewUIState,
     markWhatsNewSeen,
     // listas
@@ -9393,10 +11847,14 @@ if (externalSignal?.aborted) {
     getLibraryItemById,
     getLibraryItemActivities,
     updateLibraryItem,
+    undoLibraryUpdate,
     deleteLibraryItem,
     restoreLibraryItem,
     // dashboard
     getHomeStats,
+    getHomeConsistencyStats,
+    getHomeSeriesNews,
+    getHomeWeeklyConsumptionStats,
     getLastActivityDetailed,
     getMonthlyChallenge,
     getSuggestions,

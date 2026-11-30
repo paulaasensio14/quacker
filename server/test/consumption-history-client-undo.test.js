@@ -45,7 +45,7 @@ test(
 );
 
 test(
-  "el progreso rápido deshace activities y consumptionHistory de la misma acción",
+  "el progreso rapido solicita recibo y utiliza restauracion exacta",
   () => {
     const start = librarySource.indexOf(
       "async function applyQuickProgressWithUndo"
@@ -56,27 +56,29 @@ test(
       start
     );
 
-    assert.notEqual(start, -1, "debe existir applyQuickProgressWithUndo");
-    assert.notEqual(end, -1, "debe poder aislarse applyQuickProgressWithUndo");
+    assert.ok(start >= 0 && end > start);
 
     const block = librarySource.slice(start, end);
 
     assert.match(
       block,
-      /undoActivitiesForItemSince\(normalizedItemId,\s*sinceIso\)/,
-      "debe deshacer activities"
+      /nextItem\.includeUndoReceipt\s*=\s*true/
     );
 
     assert.match(
       block,
-      /undoConsumptionHistoryForItemSince\(normalizedItemId,\s*sinceIso\)/,
-      "debe deshacer consumptionHistory"
+      /createLibraryQuickUndo\(\s*normalizedItemId,\s*mutation\.undoToken/
+    );
+
+    assert.doesNotMatch(
+      block,
+      /undoActivitiesForItemSince|undoConsumptionHistoryForItemSince|sinceIso/
     );
   }
 );
 
 test(
-  "marcar como completado guarda sinceIso y deshace activities + consumptionHistory",
+  "completar contenido utiliza un recibo exacto sin borrado por fechas",
   () => {
     const start = librarySource.indexOf(
       "async function markAsCompletedWithUndo"
@@ -87,27 +89,42 @@ test(
       start
     );
 
-    assert.notEqual(start, -1, "debe existir markAsCompletedWithUndo");
-    assert.notEqual(end, -1, "debe poder aislarse markAsCompletedWithUndo");
+    assert.ok(start >= 0 && end > start);
 
     const block = librarySource.slice(start, end);
 
     assert.match(
       block,
-      /const sinceIso = new Date\(Date\.now\(\) - 2000\)\.toISOString\(\)/,
-      "debe guardar un marcador temporal antes de completar"
+      /completeLibraryItem\(\s*normalizedItemId,\s*\{\s*includeUndoReceipt:\s*true\s*\}/
     );
 
     assert.match(
       block,
-      /undoActivitiesForItemSince\(normalizedItemId,\s*sinceIso\)/,
-      "debe eliminar la activity creada"
+      /createLibraryQuickUndo\(\s*normalizedItemId,\s*res\.undoToken/
+    );
+
+    assert.doesNotMatch(
+      block,
+      /undoActivitiesForItemSince|undoConsumptionHistoryForItemSince|sinceIso/
+    );
+
+    const helperStart = librarySource.indexOf(
+      "function createLibraryQuickUndo("
+    );
+
+    const helperEnd = librarySource.indexOf(
+      "async function applyQuickProgressWithUndo",
+      helperStart
+    );
+
+    assert.ok(
+      helperStart >= 0 &&
+      helperEnd > helperStart
     );
 
     assert.match(
-      block,
-      /undoConsumptionHistoryForItemSince\(normalizedItemId,\s*sinceIso\)/,
-      "debe eliminar el watched creado"
+      librarySource.slice(helperStart, helperEnd),
+      /ApiClient\.undoLibraryUpdate\(itemId, token\)/
     );
   }
 );

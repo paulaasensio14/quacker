@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="assets/css/design-cards.css">
   <link rel="stylesheet" href="assets/css/design-confirmations.css">
   <link rel="stylesheet" href="assets/css/design-navigation.css">
+  <link rel="stylesheet" href="assets/css/design-home.css">
   <link rel="stylesheet" href="assets/css/design-feedback.css">
 
 </head>
@@ -375,20 +376,151 @@
           <button type="button" class="chip-small" id="homeDashboardRetry" data-i18n="home_dashboard_error_cta">Reintentar</button>
         </div>
 
+        <!-- DS-09.9: variante de bienvenida pendiente de activacion -->
+        <template id="ds09NewHomeTemplate">
+          <div class="ds09-new-home">
+            <header class="ds09-new-header">
+              <p class="ds09-new-eyebrow" data-i18n="home_ds09_new_eyebrow">Bienvenida</p>
+              <h2 data-ds09-new-greeting data-i18n="home_ds09_new_title">Empecemos por tu biblioteca</h2>
+              <p class="ds09-new-subtitle" data-i18n="home_ds09_new_subtitle">Cuatro pasos rápidos y Quacker empezará a tener sentido.</p>
+            </header>
+            <div class="ds09-new-layout">
+              <div class="ds09-new-main">
+                <div class="ds09-new-slot" data-ds09-new-slot="steps">
+                  <section class="ds09-steps-panel" aria-labelledby="ds09StepsTitle">
+                    <div class="ds09-steps-heading">
+                      <h3 id="ds09StepsTitle" data-i18n="home_ds09_steps_title">Primeros pasos</h3>
+                      <span class="ds09-steps-count" data-ds09-steps-count></span>
+                    </div>
+                    <progress class="ds09-steps-progress" data-ds09-steps-progress max="4" aria-label="Progreso de bienvenida" data-i18n-aria-label="home_ds09_steps_progress"></progress>
+                    <ol class="ds09-steps-list">
+                      <li class="ds09-step-row" data-ds09-step="email">
+                        <span class="ds09-step-indicator" aria-hidden="true"></span>
+                        <div class="ds09-step-content">
+                          <p class="ds09-step-title" data-i18n="home_ds09_step_email">Confirma tu correo</p>
+                        </div>
+                        <span class="ds09-step-action" data-ds09-step-action="email" data-i18n="home_ds09_step_verify_action">Verificar</span>
+                      </li>
+                      <li class="ds09-step-row" data-ds09-step="library">
+                        <span class="ds09-step-indicator" aria-hidden="true"></span>
+                        <div class="ds09-step-content">
+                          <p class="ds09-step-title" data-i18n="home_ds09_step_library">Añade 5 títulos a tu biblioteca</p>
+                        </div>
+                        <span class="ds09-step-action ds09-step-action--primary" data-ds09-step-action="library" data-i18n="home_ds09_step_add_action">Añadir títulos</span>
+                      </li>
+                      <li class="ds09-step-row" data-ds09-step="import" data-ds09-step-optional="true">
+                        <span class="ds09-step-indicator" aria-hidden="true"></span>
+                        <div class="ds09-step-content">
+                          <p class="ds09-step-title" data-i18n="home_ds09_step_import">Importa lo que ya tienes</p>
+                          <p class="ds09-step-optional" data-i18n="home_ds09_step_optional">Opcional</p>
+                        </div>
+                        <span class="ds09-step-action" data-ds09-step-action="import" data-i18n="library_import_cta">Importar</span>
+                      </li>
+                      <li class="ds09-step-row" data-ds09-step="privacy">
+                        <span class="ds09-step-indicator" aria-hidden="true"></span>
+                        <div class="ds09-step-content">
+                          <p class="ds09-step-title" data-i18n="home_ds09_step_privacy">Decide quién puede ver tu perfil</p>
+                        </div>
+                        <span class="ds09-step-action" data-ds09-step-action="privacy" data-i18n="home_ds09_step_review_action">Revisar</span>
+                      </li>
+                    </ol>
+                  </section>
+                </div>
+                <div class="ds09-new-slot" data-ds09-new-slot="popular">
+                  <section class="ds09-popular-panel" aria-labelledby="ds09PopularTitle">
+                    <header class="ds09-popular-heading">
+                      <h3 id="ds09PopularTitle" data-i18n="home_ds09_popular_title">Populares esta semana</h3>
+                      <p data-i18n="home_ds09_popular_subtitle">Pulsa + para añadirlos a tu biblioteca.</p>
+                    </header>
+                    <ul class="ds09-popular-grid">
+                      <li class="ds09-popular-card">
+                        <div class="ds09-popular-poster">
+                          <div class="ds09-popular-cover" aria-hidden="true" data-ds09-popular-cover></div>
+                          <span class="ds09-popular-type" data-ds09-popular-type></span>
+                          <span class="ds09-popular-action" aria-hidden="true" data-ds09-popular-action></span>
+                        </div>
+                        <h4 class="ds09-popular-title" data-ds09-popular-title></h4>
+                        <p class="ds09-popular-year" data-ds09-popular-year></p>
+                      </li>
+                    </ul>
+                  </section>
+                </div>
+              </div>
+              <div class="ds09-new-aside">
+                <div class="ds09-new-slot" data-ds09-new-slot="progress">
+                  <section class="ds09-new-progress-panel" aria-labelledby="ds09NewProgressTitle">
+                    <svg class="ds09-progress-illustration" data-ds09-progress-art="analytics" viewBox="0 0 180 120" aria-hidden="true" focusable="false">
+                      <rect class="ds09-illustration-background" x="9" y="10" width="162" height="100" rx="16"/>
+
+                      <circle cx="53" cy="62" r="23" fill="none" stroke="currentColor" stroke-opacity=".12" stroke-width="7"/>
+
+                      <path d="M53 39 A23 23 0 1 1 30 62" fill="none" stroke="var(--q-brand)" stroke-width="7" stroke-linecap="round"/>
+
+                      <path d="M46 62L51 67L61 56" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+                      <path d="M91 89H153" fill="none" stroke="currentColor" stroke-opacity=".15" stroke-width="1.5"/>
+
+                      <rect x="97" y="69" width="12" height="17" rx="3" fill="currentColor" opacity=".25"/>
+                      <rect x="117" y="56" width="12" height="30" rx="3" fill="currentColor" opacity=".45"/>
+                      <rect x="137" y="40" width="12" height="46" rx="3" fill="var(--q-brand)"/>
+
+                      <path d="M96 55L118 39L143 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                      <circle cx="96" cy="55" r="2.5" fill="currentColor"/>
+                      <circle cx="118" cy="39" r="2.5" fill="currentColor"/>
+                      <circle cx="143" cy="24" r="2.5" fill="currentColor"/>
+                    </svg>
+                    <h3 id="ds09NewProgressTitle" data-i18n="home_ds09_new_progress_title">Aquí verás tu progreso</h3>
+                    <p data-i18n="home_ds09_new_progress_text">Cuando marques episodios, páginas u horas, aparecerá tu resumen de la semana.</p>
+                  </section>
+                </div>
+                <div class="ds09-new-slot" data-ds09-new-slot="collaboration">
+                  <section class="ds09-new-collaboration-panel" aria-labelledby="ds09NewCollaborationTitle">
+                    <h3 id="ds09NewCollaborationTitle" data-i18n="home_ds09_new_collaboration_title">¿Lo compartes con alguien?</h3>
+                    <p data-i18n="home_ds09_new_collaboration_text">Crea una lista colaborativa y decidid juntos qué ver, leer o jugar.</p>
+                    <span class="ds09-new-collaboration-action" data-ds09-new-collaboration-action>
+                      <span class="ds09-new-collaboration-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                          <circle cx="9" cy="7" r="3"/>
+                          <path d="M3 20v-2a6 6 0 0 1 12 0v2"/>
+                          <path d="M16 4a3 3 0 0 1 0 6"/>
+                          <path d="M21 20v-2a6 6 0 0 0-4-5.65"/>
+                        </svg>
+                      </span>
+                      <span data-i18n="home_ds09_new_collaboration_action">Crear lista compartida</span>
+                    </span>
+                  </section>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <div id="ds09HomeVariantStatus">
+          <p id="ds09HomeVariantMessage" role="status" aria-live="polite" data-i18n="home_loading">Cargando…</p>
+          <button type="button" class="chip-small" id="ds09HomeVariantRetry" data-i18n="home_dashboard_error_cta" hidden>Reintentar</button>
+        </div>
+
+        <div id="ds09NewHomeMount" hidden></div>
+
+        <div id="ds09HabitualHomeMount" hidden>
         <!-- Saludo -->
         <div class="welcome-banner">
           <div class="welcome-text">
             <div class="welcome-badge-row">
-              <span class="welcome-badge" data-i18n="nav_home">Inicio</span>
-              <span class="welcome-badge" id="welcomeDayLabel" data-i18n="home_today">Hoy</span>
+              <span class="welcome-badge" id="welcomeDayLabel">Hoy</span>
             </div>
 
             <h2>
-              <span data-i18n="home_welcome_back">¡Hola de nuevo,</span>
+              <span id="welcomeGreeting" data-i18n="home_welcome_back">¡Hola de nuevo,</span>
               <span id="welcomeName">Quacker</span>!
             </h2>
 
             <p class="welcome-subtitle" id="welcomeSubtitle"></p>
+
+            <button type="button" class="btn-primary ds09-register-progress" id="btnHomeRegisterProgress" aria-haspopup="dialog" disabled>
+              <span aria-hidden="true">+</span>
+              <span data-i18n="home_register_progress">Registrar progreso</span>
+            </button>
 
             <div class="welcome-chips-row">
               <span class="welcome-chip streak-badge is-hidden" id="welcomeStreakChip"></span>
@@ -401,269 +533,560 @@
           </div>
         </div>
 
-        <!-- Métricas principales -->
-        <div class="grid-4 home-metrics-row">
-          <!-- Tiempo esta semana -->
-          <div class="metric-card">
-            <div class="metric-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="8"></circle>
-                <path d="M12 8v4l2.5 2.5"></path>
-              </svg>
-            </div>
+        <!-- DS-09: estructura de Inicio -->
+        <div class="ds09-home-layout">
+          <div class="ds09-home-main">
+            <!-- Continúa donde lo dejaste -->
+            <section class="home-panel home-continue-panel">
+              <div class="home-panel-header home-continue-header">
 
-            <div class="metric-main">
-              <div class="metric-label-row">
-                <span class="metric-label" data-i18n="home_metric_weekly_time">Tiempo esta semana</span>
-                <span class="metric-pill" id="metricWeeklyTodayPill"></span>
-              </div>
+                <h3 data-i18n="home_continue_title">Continúa donde lo dejaste</h3>
 
-              <div class="metric-value" id="metricWeeklyTime">–</div>
-              <div class="metric-sub" data-i18n="home_metric_weekly_time_sub">Entre series, pelis y juegos</div>
-            </div>
-          </div>
+                <div class="home-continue-meta">
+                  <span class="home-continue-count" id="continueCountLabel"></span>
 
-          <!-- Contenidos en progreso -->
-          <div class="metric-card">
-            <div class="metric-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="4" y="5" width="6" height="14" rx="1.5"></rect>
-                <rect x="14" y="5" width="6" height="14" rx="1.5"></rect>
-              </svg>
-            </div>
-                
-            <div class="metric-main">
-              <div class="metric-label-row">
-                <span class="metric-label" data-i18n="home_metric_in_progress">Contenidos en progreso</span>
-              </div>
-              <div class="metric-value" id="metricInProgress">–</div>
-              <div class="metric-sub" data-i18n="home_metric_in_progress_sub">No pierdas el hilo</div>
-            </div>
-          </div>
-          
-          <!-- Completados este año -->
-          <div class="metric-card">
-            <div class="metric-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M9 12l2 2 4-4"></path>
-                <circle cx="12" cy="12" r="8"></circle>
-              </svg>
-            </div>
-
-            <div class="metric-main">
-              <div class="metric-label-row">
-                <span class="metric-label" data-i18n="home_metric_completed_year">Completados este año</span>
-                <span class="metric-pill" id="metricCompletedTodayPill"></span>
-              </div>
-              <div class="metric-value" id="metricCompletedYear">–</div>
-              <div class="metric-sub" data-i18n="home_metric_completed_year_sub">Tu biblioteca no para de crecer</div>
-            </div>
-          </div>
-
-          <!-- Racha actual -->
-          <div class="metric-card">
-            <div class="metric-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M7 20c1-3 2-5 4-7"></path>
-                <path d="M9 4l3 3-3 3"></path>
-                <path d="M17 4c-1 3-2 5-4 7"></path>
-                <path d="M15 20l-3-3 3-3"></path>
-              </svg>
-            </div>
-
-            <div class="metric-main">
-              <div class="metric-label-row">
-                <span class="metric-label" data-i18n="home_metric_streak">Racha actual</span>
-              </div>
-
-              <div class="metric-value" id="metricStreak">–</div>
-              <div class="metric-sub" data-i18n="home_metric_streak_sub">Actividad diaria en Quacker</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Continúa donde lo dejaste -->
-        <section class="home-panel home-continue-panel">
-          <div class="home-panel-header home-continue-header">
-
-            <h3 data-i18n="home_continue_title">Continúa donde lo dejaste</h3>
-
-            <div class="home-continue-meta">
-              <span class="home-continue-count" id="continueCountLabel"></span>
-
-              <button class="btn-secondary btn-sm" id="btnGoLibraryFromContinue" type="button" data-i18n="home_continue_view_all" hidden>
-                Ver todo
-              </button>
-            </div>
-          </div>
-
-          <!-- Filtros por tipo -->
-          <div class="home-continue-filters">
-            <div class="home-continue-filter-row">
-              <span class="home-continue-filter-label" data-i18n="home_filter_type">Tipo</span>
-              <div class="home-continue-pills">
-                <button class="pill-filter-sm cw-type-pill active" data-type="all" data-i18n="pills_all">Todo</button>
-                <button class="pill-filter-sm cw-type-pill" data-type="serie" data-i18n="pills_series">Series</button>
-                <button class="pill-filter-sm cw-type-pill" data-type="pelicula" data-i18n="pills_movies">Películas</button>
-                <button class="pill-filter-sm cw-type-pill" data-type="book" data-i18n="pills_books">Libros</button>
-                <button class="pill-filter-sm cw-type-pill" data-type="game" data-i18n="pills_games">Videojuegos</button>
-              </div>
-            </div>
-
-            <!-- Filtros por estado -->
-            <div class="home-continue-filter-row">
-              <span class="home-continue-filter-label" data-i18n="home_filter_status">Estado</span>
-              <div class="home-continue-pills">
-                <button class="pill-filter-sm cw-status-pill active" data-status="in_progress" data-i18n="library_status_in_progress">En progreso</button>
-                <button class="pill-filter-sm cw-status-pill" data-status="not_started" data-i18n="home_status_not_started_plural">No comenzados</button>
-                <button class="pill-filter-sm cw-status-pill" data-status="completed" data-i18n="home_status_up_to_date">Al día</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Grid de contenidos -->
-          <div class="home-continue-grid" id="continueGrid">
-            <!-- Se rellena por JS -->
-          </div>
-        </section>
-
-        <!-- Última actividad + Reto mensual -->
-        <div class="home-main-row">
-
-          <!-- Última actividad -->
-          <section class="home-panel">
-            <div class="home-panel-header">
-              <h3 data-i18n="home_last_activity_title">Última actividad</h3>
-              <button class="icon-btn" type="button" id="btnViewAllActivity" aria-label="Ver toda la actividad" data-i18n-aria-label="home_last_activity_view_all">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-                  stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path>
-                  <circle cx="12" cy="12" r="2.5"></circle>
-                </svg>
-              </button>
-            </div>
-
-            <div class="last-activity-card">
-              <div class="last-activity-cover">
-                <img
-                  class="last-activity-cover-image"
-                  id="lastActivityCoverImage"
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  aria-hidden="true"
-                  hidden
-                >
-              </div>
-
-              <div class="last-activity-body">
-                <div class="last-activity-header-row">
-                  <div class="last-activity-title-group">
-                    <span class="last-activity-type-icon" id="lastActivityTypeIcon"></span>
-                    <h4 class="last-activity-title" id="lastActivityTitle">–</h4>
-                  </div>
-                  <span class="last-activity-time-chip" id="lastActivityTime">–</span>
-                </div>
-
-                <p class="last-activity-meta" id="lastActivityMeta">–</p>
-
-                <div class="last-activity-progress">
-                  <div class="last-activity-progress-bar">
-                    <progress
-                      class="last-activity-progress-bar-fill"
-                      id="lastActivityProgressFill"
-                      value="0"
-                      max="100"
-                      aria-hidden="true"
-                    ></progress>
-                  </div>
-
-                  <div class="last-activity-progress-footer">
-                    <span class="last-activity-progress-label" id="lastActivityProgressLabel">–</span>
-                  </div>
-                </div>
-
-                <div class="last-activity-actions">
-                  <button class="btn-primary btn-sm btn-progress-last" type="button" id="btnMarkLastActivity" data-i18n="home_last_activity_mark_progress">
-                    <span class="btn-progress-icon" aria-hidden="true">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M5 12l4 4 10-10"></path>
-                      </svg>
-                    </span>
-                    Progreso hecho
+                  <button class="btn-secondary btn-sm" id="btnGoLibraryFromContinue" type="button" data-i18n="home_continue_view_all" hidden>
+                    Ver todo
                   </button>
                 </div>
               </div>
-            </div>
-          </section>
 
-          <!-- Reto mensual -->
-          <section class="home-panel">
-            <div class="home-panel-header">
-              <h3 data-i18n="home_challenge_title">Reto mensual</h3>
-            </div>
+              <!-- Filtros por tipo -->
+              <div class="home-continue-filters">
+                <div class="home-continue-filter-row">
+                  <span class="home-continue-filter-label" data-i18n="home_filter_type">Tipo</span>
+                  <div class="home-continue-pills">
+                    <button class="pill-filter-sm cw-type-pill active" data-type="all" data-i18n="pills_all">Todo</button>
+                    <button class="pill-filter-sm cw-type-pill" data-type="serie" data-i18n="pills_series">Series</button>
+                    <button class="pill-filter-sm cw-type-pill" data-type="pelicula" data-i18n="pills_movies">Películas</button>
+                    <button class="pill-filter-sm cw-type-pill" data-type="book" data-i18n="pills_books">Libros</button>
+                    <button class="pill-filter-sm cw-type-pill" data-type="game" data-i18n="pills_games">Videojuegos</button>
+                  </div>
+                </div>
 
-            <div class="challenge-card">
-              <div class="challenge-header">
-                <div class="challenge-icon">
+                <!-- Filtros por estado -->
+                <div class="home-continue-filter-row">
+                  <span class="home-continue-filter-label" data-i18n="home_filter_status">Estado</span>
+                  <div class="home-continue-pills">
+                    <button class="pill-filter-sm cw-status-pill active" data-status="in_progress" data-i18n="library_status_in_progress">En progreso</button>
+                    <button class="pill-filter-sm cw-status-pill" data-status="not_started" data-i18n="home_status_not_started_plural">No comenzados</button>
+                    <button class="pill-filter-sm cw-status-pill" data-status="completed" data-i18n="home_status_up_to_date">Al día</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Grid de contenidos -->
+              <div class="home-continue-grid" id="continueGrid">
+                <!-- Se rellena por JS -->
+              </div>
+            </section>
+
+            <!-- DS-09.6: componente inactivo hasta integracion funcional -->
+            <template id="ds09HomeUpdatesTemplate">
+              <section class="ds09-updates-panel" aria-labelledby="ds09UpdatesTitle">
+                <h3 id="ds09UpdatesTitle" data-i18n="home_followed_updates_title">Novedades de lo que sigues</h3>
+                <ul class="ds09-updates-list">
+                  <li class="ds09-update-row">
+                    <div class="ds09-update-cover" data-ds09-update-cover aria-hidden="true"></div>
+                    <div class="ds09-update-content">
+                      <h4 class="ds09-update-title" data-ds09-update-title></h4>
+                      <p class="ds09-update-description" data-ds09-update-description></p>
+                      <p class="ds09-update-date" data-ds09-update-date></p>
+                    </div>
+                    <div class="ds09-update-trailing">
+                      <span class="ds09-update-status" data-ds09-update-status></span>
+                      <span class="ds09-update-action" data-ds09-update-action></span>
+                    </div>
+                  </li>
+                </ul>
+              </section>
+            </template>
+            <div id="ds09HomeUpdatesMount" hidden></div>
+
+            <!-- Backlog olvidado -->
+            <section class="home-backlog">
+              <div class="home-panel-header">
+                <h3 data-i18n="home_backlog_title">Backlog olvidado</h3>
+                <p class="home-panel-subtitle" data-i18n="home_backlog_subtitle">
+                  Contenidos en progreso que llevan días sin avanzar.
+                </p>
+              </div>
+
+              <div class="backlog-grid" id="backlogList">
+                <!-- Se rellena por JS -->
+              </div>
+            </section>
+
+            <!-- QA-1433: actividad en columna principal -->
+            <div class="ds09-home-activity-row">
+              <template id="ds09HomeRecentActivityTemplate">
+                <section class="ds09-social-panel" aria-labelledby="ds09RecentActivityTitle">
+                  <div class="ds09-social-heading">
+                    <h3 id="ds09RecentActivityTitle" data-i18n="home_ds09_recent_activity_title">Actividad reciente</h3>
+                    <span class="ds09-social-action" data-ds09-activity-action></span>
+                  </div>
+                  <ul class="ds09-social-list">
+                    <li class="ds09-social-row">
+                      <div class="ds09-social-icon" aria-hidden="true" data-ds09-activity-icon></div>
+                      <div class="ds09-social-content">
+                        <h4 class="ds09-social-title" data-ds09-activity-title></h4>
+                        <p class="ds09-social-meta" data-ds09-activity-meta></p>
+                        <p class="ds09-social-time" data-ds09-activity-time></p>
+                      </div>
+                    </li>
+                  </ul>
+                </section>
+              </template>
+              <div id="ds09HomeRecentActivityMount" hidden></div>
+              <!-- Última actividad -->
+              <section class="home-panel ds09-last-activity-panel">
+                <div class="home-panel-header">
+                  <h3 data-i18n="home_last_activity_title">Última actividad</h3>
+                  <button class="icon-btn" type="button" id="btnViewAllActivity" aria-label="Ver toda la actividad" data-i18n-aria-label="home_last_activity_view_all">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path>
+                      <circle cx="12" cy="12" r="2.5"></circle>
+                    </svg>
+                  </button>
+                </div>
+
+                <div class="last-activity-card">
+                  <div class="last-activity-cover">
+                    <img
+                      class="last-activity-cover-image"
+                      id="lastActivityCoverImage"
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      aria-hidden="true"
+                      hidden
+                    >
+                  </div>
+
+                  <div class="last-activity-body">
+                    <div class="last-activity-header-row">
+                      <div class="last-activity-title-group">
+                        <span class="last-activity-type-icon" id="lastActivityTypeIcon"></span>
+                        <h4 class="last-activity-title" id="lastActivityTitle">–</h4>
+                      </div>
+                      <span class="last-activity-time-chip" id="lastActivityTime">–</span>
+                    </div>
+
+                    <p class="last-activity-meta" id="lastActivityMeta">–</p>
+
+                    <div class="last-activity-progress">
+                      <div class="last-activity-progress-bar">
+                        <progress
+                          class="last-activity-progress-bar-fill"
+                          id="lastActivityProgressFill"
+                          value="0"
+                          max="100"
+                          aria-hidden="true"
+                        ></progress>
+                      </div>
+
+                      <div class="last-activity-progress-footer">
+                        <span class="last-activity-progress-label" id="lastActivityProgressLabel">–</span>
+                      </div>
+                    </div>
+
+                    <div class="last-activity-actions">
+                      <button type="button" class="btn-secondary btn-sm" id="btnOpenLastActivityLibrary" data-i18n="home_last_activity_open_library" disabled>
+                        Abrir en Mi Biblioteca
+                      </button>
+                      <button class="btn-primary btn-sm btn-progress-last" type="button" id="btnMarkLastActivity" data-i18n="home_last_activity_mark_progress">
+                        <span class="btn-progress-icon" aria-hidden="true">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M5 12l4 4 10-10"></path>
+                          </svg>
+                        </span>
+                        Progreso hecho
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <div class="ds09-home-aside">
+            <!-- HOME-04C: consumo semanal real -->
+            <section id="ds09WeeklyMetrics"
+                     class="ds09-weekly-panel"
+                     aria-labelledby="ds09WeeklyTitle"
+                     aria-busy="true">
+              <h3 id="ds09WeeklyTitle" data-i18n="home_weekly_title">Esta semana</h3>
+              <p id="ds09WeeklyRange" class="ds09-weekly-range"></p>
+
+              <div class="ds09-weekly-grid">
+                <div class="ds09-weekly-card" data-weekly-type="serie">
+                  <div class="ds09-weekly-label">
+                    <svg viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"
+                         aria-hidden="true" focusable="false">
+                      <rect x="3" y="4" width="18" height="14" rx="2"/>
+                      <path d="M8 21h8"/>
+                    </svg>
+                    <span data-i18n="home_weekly_episodes">Episodios vistos</span>
+                  </div>
+                  <div class="ds09-weekly-value" id="ds09WeeklyEpisodes">—</div>
+                </div>
+
+                <div class="ds09-weekly-card" data-weekly-type="book">
+                  <div class="ds09-weekly-label">
+                    <svg viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"
+                         aria-hidden="true" focusable="false">
+                      <path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2M12 5c3-2 7-2 9-1v15c-3-1-6-1-9 2"/>
+                    </svg>
+                    <span data-i18n="home_weekly_pages">Páginas leídas</span>
+                  </div>
+                  <div class="ds09-weekly-value" id="ds09WeeklyPages">—</div>
+                  <p class="ds09-weekly-note" id="ds09WeeklyPagesNote"></p>
+                </div>
+
+                <div class="ds09-weekly-card" data-weekly-type="game">
+                  <div class="ds09-weekly-label">
+                    <svg viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"
+                         aria-hidden="true" focusable="false">
+                      <path d="M6 6h12a4 4 0 0 1 4 4l1 5a3 3 0 0 1-5 3l-3-3H9l-3 3a3 3 0 0 1-5-3l1-5a4 4 0 0 1 4-4Z"/>
+                      <path d="M7 9v4M5 11h4M16 10h.01M19 13h.01"/>
+                    </svg>
+                    <span data-i18n="home_weekly_games">Horas de juego</span>
+                  </div>
+                  <div class="ds09-weekly-value" id="ds09WeeklyGames">—</div>
+                  <p class="ds09-weekly-note" id="ds09WeeklyGamesNote"></p>
+                </div>
+
+                <div class="ds09-weekly-card" data-weekly-type="pelicula">
+                  <div class="ds09-weekly-label">
+                    <svg viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"
+                         aria-hidden="true" focusable="false">
+                      <rect x="3" y="3" width="18" height="18" rx="2"/>
+                      <path d="M7 3v18M17 3v18M3 9h4M3 15h4M17 9h4M17 15h4"/>
+                    </svg>
+                    <span data-i18n="home_weekly_movies">Películas vistas</span>
+                  </div>
+                  <div class="ds09-weekly-value" id="ds09WeeklyMovies">—</div>
+                </div>
+              </div>
+
+              <p id="ds09WeeklyStatus"
+                 class="ds09-weekly-status"
+                 role="status"
+                 aria-live="polite">Cargando…</p>
+            </section>
+
+            <!-- HOME-05C: constancia real -->
+            <section id="ds09ConsistencyPanel"
+                     class="ds09-weekly-panel ds09-consistency-panel"
+                     aria-labelledby="ds09ConsistencyTitle"
+                     aria-busy="true">
+              <h3 id="ds09ConsistencyTitle"
+                  data-i18n="home_consistency_title">Tu constancia</h3>
+
+              <div class="ds09-consistency-totals">
+                <div>
+                  <div class="ds09-weekly-label">
+                    <svg viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"
+                         aria-hidden="true" focusable="false">
+                      <path d="M12 3c1 5 6 7 6 12a6 6 0 0 1-12 0c0-3 2-5 4-7 0 3 2 4 2 4 2-3 1-6 0-9Z"/>
+                    </svg>
+                    <span data-i18n="home_consistency_current">Racha actual</span>
+                  </div>
+                  <div class="ds09-weekly-value"
+                       id="ds09ConsistencyCurrent">—</div>
+                </div>
+
+                <div>
+                  <div class="ds09-weekly-label">
+                    <svg viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"
+                         aria-hidden="true" focusable="false">
+                      <path d="M8 4h8v5a4 4 0 0 1-8 0V4ZM8 5H4v2a4 4 0 0 0 4 4M16 5h4v2a4 4 0 0 1-4 4M12 13v6M8 20h8"/>
+                    </svg>
+                    <span data-i18n="home_consistency_record">Récord personal</span>
+                  </div>
+                  <div class="ds09-weekly-value"
+                       id="ds09ConsistencyRecord">—</div>
+                </div>
+              </div>
+
+              <p class="ds09-consistency-range"
+                 id="ds09ConsistencyRange"></p>
+
+              <ul class="ds09-consistency-days"
+                  aria-label="Calendario semanal"
+                  data-i18n-aria-label="home_consistency_calendar"
+                  role="list">
+                <li class="ds09-consistency-day"
+                    id="ds09ConsistencyDay0"
+                    data-state="unknown">
+                  <span class="ds09-consistency-weekday"
+                        id="ds09ConsistencyWeekday0"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-marker"
+                        id="ds09ConsistencyMarker0"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-sr"
+                        id="ds09ConsistencyLabel0"></span>
+                </li>
+                <li class="ds09-consistency-day"
+                    id="ds09ConsistencyDay1"
+                    data-state="unknown">
+                  <span class="ds09-consistency-weekday"
+                        id="ds09ConsistencyWeekday1"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-marker"
+                        id="ds09ConsistencyMarker1"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-sr"
+                        id="ds09ConsistencyLabel1"></span>
+                </li>
+                <li class="ds09-consistency-day"
+                    id="ds09ConsistencyDay2"
+                    data-state="unknown">
+                  <span class="ds09-consistency-weekday"
+                        id="ds09ConsistencyWeekday2"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-marker"
+                        id="ds09ConsistencyMarker2"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-sr"
+                        id="ds09ConsistencyLabel2"></span>
+                </li>
+                <li class="ds09-consistency-day"
+                    id="ds09ConsistencyDay3"
+                    data-state="unknown">
+                  <span class="ds09-consistency-weekday"
+                        id="ds09ConsistencyWeekday3"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-marker"
+                        id="ds09ConsistencyMarker3"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-sr"
+                        id="ds09ConsistencyLabel3"></span>
+                </li>
+                <li class="ds09-consistency-day"
+                    id="ds09ConsistencyDay4"
+                    data-state="unknown">
+                  <span class="ds09-consistency-weekday"
+                        id="ds09ConsistencyWeekday4"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-marker"
+                        id="ds09ConsistencyMarker4"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-sr"
+                        id="ds09ConsistencyLabel4"></span>
+                </li>
+                <li class="ds09-consistency-day"
+                    id="ds09ConsistencyDay5"
+                    data-state="unknown">
+                  <span class="ds09-consistency-weekday"
+                        id="ds09ConsistencyWeekday5"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-marker"
+                        id="ds09ConsistencyMarker5"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-sr"
+                        id="ds09ConsistencyLabel5"></span>
+                </li>
+                <li class="ds09-consistency-day"
+                    id="ds09ConsistencyDay6"
+                    data-state="unknown">
+                  <span class="ds09-consistency-weekday"
+                        id="ds09ConsistencyWeekday6"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-marker"
+                        id="ds09ConsistencyMarker6"
+                        aria-hidden="true">—</span>
+                  <span class="ds09-consistency-sr"
+                        id="ds09ConsistencyLabel6"></span>
+                </li>
+              </ul>
+
+              <p id="ds09ConsistencyStatus"
+                 class="ds09-weekly-status"
+                 role="status"
+                 aria-live="polite">Cargando…</p>
+            </section>
+
+            <!-- Resumen anterior: conservado durante la migracion -->
+            <details class="ds09-legacy-metrics">
+              <summary data-i18n="home_weekly_legacy">Resumen anterior de actividad</summary>
+              <p class="ds09-legacy-note" data-i18n="home_weekly_legacy_note">Incluye estimaciones del sistema anterior.</p>
+            <!-- Métricas principales -->
+            <div class="grid-4 home-metrics-row" role="region" aria-labelledby="ds09MetricsTitle">
+              <h3 id="ds09MetricsTitle" class="ds09-metrics-title" data-i18n="home_summary">Resumen de tu actividad en Quacker</h3>
+              <!-- Tiempo esta semana -->
+              <div class="metric-card">
+                <div class="metric-icon">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M8 4h8v3a4 4 0 0 1-4 4 4 4 0 0 1-4-4V4z"></path>
-                    <path d="M6 4h12"></path>
-                    <path d="M7 21h10"></path>
-                    <path d="M10 17h4"></path>
+                    stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="8"></circle>
+                    <path d="M12 8v4l2.5 2.5"></path>
                   </svg>
                 </div>
 
-                <div class="challenge-header-text">
-                  <h4 id="challengeTitle">–</h4>
-                  <p class="challenge-description" id="challengeDescription">–</p>
+                <div class="metric-main">
+                  <div class="metric-label-row">
+                    <span class="metric-label" data-i18n="home_metric_weekly_time">Tiempo esta semana</span>
+                    <span class="metric-pill" id="metricWeeklyTodayPill"></span>
+                  </div>
+
+                  <div class="metric-value" id="metricWeeklyTime">–</div>
+                  <div class="metric-sub" data-i18n="home_metric_weekly_time_sub">Entre series, pelis y juegos</div>
                 </div>
               </div>
 
-              <div class="challenge-progress">
-                <div class="challenge-progress-bar">
-                  <progress
-                    class="challenge-progress-fill"
-                    id="challengeProgressFill"
-                    value="0"
-                    max="100"
-                    aria-hidden="true"
-                  ></progress>
+              <!-- Contenidos en progreso -->
+              <div class="metric-card">
+                <div class="metric-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4" y="5" width="6" height="14" rx="1.5"></rect>
+                    <rect x="14" y="5" width="6" height="14" rx="1.5"></rect>
+                  </svg>
                 </div>
 
-                <div class="challenge-meta-row">
-                  <span class="challenge-chip" id="challengeCount">–</span>
-                  <span class="challenge-chip" id="challengeDays">–</span>
+                <div class="metric-main">
+                  <div class="metric-label-row">
+                    <span class="metric-label" data-i18n="home_metric_in_progress">Contenidos en progreso</span>
+                  </div>
+                  <div class="metric-value" id="metricInProgress">–</div>
+                  <div class="metric-sub" data-i18n="home_metric_in_progress_sub">No pierdas el hilo</div>
                 </div>
               </div>
 
-              <div class="challenge-reward-row">
-                <span class="challenge-reward-label" data-i18n="home_challenge_reward">Recompensa:</span>
-                <span class="challenge-reward-badge" id="challengeReward">–</span>
+              <!-- Completados este año -->
+              <div class="metric-card">
+                <div class="metric-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 12l2 2 4-4"></path>
+                    <circle cx="12" cy="12" r="8"></circle>
+                  </svg>
+                </div>
+
+                <div class="metric-main">
+                  <div class="metric-label-row">
+                    <span class="metric-label" data-i18n="home_metric_completed_year">Completados este año</span>
+                    <span class="metric-pill" id="metricCompletedTodayPill"></span>
+                  </div>
+                  <div class="metric-value" id="metricCompletedYear">–</div>
+                  <div class="metric-sub" data-i18n="home_metric_completed_year_sub">Tu biblioteca no para de crecer</div>
+                </div>
+              </div>
+
+              <!-- Racha actual -->
+              <div class="metric-card">
+                <div class="metric-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M7 20c1-3 2-5 4-7"></path>
+                    <path d="M9 4l3 3-3 3"></path>
+                    <path d="M17 4c-1 3-2 5-4 7"></path>
+                    <path d="M15 20l-3-3 3-3"></path>
+                  </svg>
+                </div>
+
+                <div class="metric-main">
+                  <div class="metric-label-row">
+                    <span class="metric-label" data-i18n="home_metric_streak">Racha actual</span>
+                  </div>
+
+                  <div class="metric-value" id="metricStreak">–</div>
+                  <div class="metric-sub" data-i18n="home_metric_streak_sub">Actividad diaria en Quacker</div>
+                </div>
               </div>
             </div>
-          </section>
+
+            </details>
+
+            <div class="home-main-row">
+              <!-- Reto mensual -->
+              <section class="home-panel ds09-challenge-panel">
+                <div class="home-panel-header">
+                  <h3 data-i18n="home_challenge_title">Reto mensual</h3>
+                </div>
+
+                <div class="challenge-card">
+                  <div class="challenge-header">
+                    <div class="challenge-icon">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M8 4h8v3a4 4 0 0 1-4 4 4 4 0 0 1-4-4V4z"></path>
+                        <path d="M6 4h12"></path>
+                        <path d="M7 21h10"></path>
+                        <path d="M10 17h4"></path>
+                      </svg>
+                    </div>
+
+                    <div class="challenge-header-text">
+                      <h4 id="challengeTitle">–</h4>
+                      <p class="challenge-description" id="challengeDescription">–</p>
+                    </div>
+                  </div>
+
+                  <div class="challenge-progress">
+                    <div class="challenge-progress-bar">
+                      <progress
+                        class="challenge-progress-fill"
+                        id="challengeProgressFill"
+                        value="0"
+                        max="100"
+                        aria-hidden="true"
+                      ></progress>
+                    </div>
+
+                    <div class="challenge-meta-row">
+                      <span class="challenge-chip" id="challengeCount">–</span>
+                      <span class="challenge-chip" id="challengeDays">–</span>
+                    </div>
+                  </div>
+
+                  <div class="challenge-reward-row">
+                    <span class="challenge-reward-label" data-i18n="home_challenge_reward">Recompensa:</span>
+                    <span class="challenge-reward-badge" id="challengeReward">–</span>
+                  </div>
+                </div>
+              </section>
+
+              <!-- DS-09.7: componentes inactivos hasta integracion -->
+              <template id="ds09HomeRecommendationsTemplate">
+                <section class="ds09-social-panel" aria-labelledby="ds09RecommendationsTitle">
+                  <h3 id="ds09RecommendationsTitle" data-i18n="home_ds09_recommendations_title">Te recomiendan</h3>
+                  <ul class="ds09-social-list">
+                    <li class="ds09-social-row">
+                      <div class="ds09-social-avatar" aria-hidden="true" data-ds09-rec-avatar></div>
+                      <div class="ds09-social-content">
+                        <p class="ds09-social-sender" data-ds09-rec-sender></p>
+                        <h4 class="ds09-social-title" data-ds09-rec-title></h4>
+                        <p class="ds09-social-meta" data-ds09-rec-message></p>
+                      </div>
+                      <span class="ds09-social-action" data-ds09-rec-action></span>
+                    </li>
+                  </ul>
+                </section>
+              </template>
+              <div id="ds09HomeRecommendationsMount" hidden></div>
+
+
+            </div>
+          </div>
         </div>
-
-        <!-- Backlog olvidado -->
-        <section class="home-backlog">
-          <div class="home-panel-header">
-            <h3 data-i18n="home_backlog_title">Backlog olvidado</h3>
-            <p class="home-panel-subtitle" data-i18n="home_backlog_subtitle">
-              Contenidos en progreso que llevan días sin avanzar.
-            </p>
-          </div>
-
-          <div class="backlog-grid" id="backlogList">
-            <!-- Se rellena por JS -->
-          </div>
-        </section>
+        </div>
       </section>
 
       <section class="view" id="view-explore" data-view-id="explore">
@@ -2711,6 +3134,25 @@
       >
         Crear
       </button>
+    </div>
+  </div>
+</div>
+
+<!-- HOME-02: seleccionar contenido para el editor de progreso existente -->
+<div class="modal-overlay" id="homeProgressPicker" aria-hidden="true">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="homeProgressPickerTitle">
+    <div class="modal-header">
+      <h3 id="homeProgressPickerTitle" data-i18n="home_register_progress">Registrar progreso</h3>
+      <button type="button" class="modal-close" id="closeHomeProgressPicker" aria-label="Cerrar" data-i18n-aria-label="common_close">×</button>
+    </div>
+    <div class="modal-field">
+      <label for="homeProgressPickerSelect" data-i18n="home_progress_picker_label">Elige un contenido de tu biblioteca</label>
+      <select id="homeProgressPickerSelect" disabled></select>
+      <p id="homeProgressPickerStatus" role="status" aria-live="polite"></p>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" id="cancelHomeProgressPicker" data-i18n="common_cancel">Cancelar</button>
+      <button type="button" class="btn-primary" id="confirmHomeProgressPicker" data-i18n="home_progress_picker_open" disabled>Editar progreso</button>
     </div>
   </div>
 </div>
