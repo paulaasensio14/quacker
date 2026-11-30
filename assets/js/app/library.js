@@ -1253,6 +1253,10 @@ function getLibraryUndoErrorMessage(err, fallback = _addLibraryT("common_try_aga
     err?.result?.reason ||
     "";
 
+  if (errorCode === "undo_unavailable") {
+    return _addLibraryT("library_undo_error_unavailable");
+  }
+
   if (errorCode === "not_found") {
     return _addLibraryT("library_undo_error_not_found");
   }
@@ -2570,6 +2574,57 @@ const LibraryUI = (() => {
     };
   }
 
+  // HOME-04B3B.7: deshacer la operacion exacta del servidor.
+  function createLibraryQuickUndo(itemId, token) {
+    if (
+      typeof token !== "string" ||
+      !/^[a-f0-9]{64}$/.test(token) ||
+      typeof ApiClient.undoLibraryUpdate !== "function"
+    ) {
+      return null;
+    }
+
+    let busy = false;
+    let done = false;
+
+    return async () => {
+      if (busy || done) return;
+
+      busy = true;
+
+      try {
+        assertLibraryMutationOk(
+          await ApiClient.undoLibraryUpdate(itemId, token),
+          "undo_failed"
+        );
+
+        done = true;
+
+        try {
+          flashLibraryCard(itemId);
+        } catch (_) {}
+
+        window.toast?.({
+          title: t("library_quick_progress_undo_success_title"),
+          message: t("library_quick_progress_undo_success_message"),
+          type: "success",
+          duration: 2400
+        });
+      } catch (error) {
+        console.error(error);
+
+        window.toast?.({
+          title: t("library_quick_progress_undo_error_title"),
+          message: getLibraryUndoErrorMessage(error),
+          type: "error",
+          duration: 3200
+        });
+      } finally {
+        busy = false;
+      }
+    };
+  }
+
   async function applyQuickProgressWithUndo(itemId) {
     const normalizedItemId = _normalizeLibraryItemId(itemId);
     const safeId = _getLibrarySafeItemId(normalizedItemId);
@@ -2589,9 +2644,6 @@ const LibraryUI = (() => {
       } catch (_) {
         snapshotBefore = null;
       }
-
-      // Marcador temporal para deshacer activities creadas por ESTE click
-      const sinceIso = new Date(Date.now() - 2000).toISOString();
 
       const sourceItem = snapshotBefore || allItems.find((item) => (
         _normalizeLibraryItemId(item?.id) === normalizedItemId
@@ -2631,16 +2683,21 @@ const LibraryUI = (() => {
         nextProgress = 100;
         nextItem.status = "completed";
       } else if (nextItem.type === "book") {
-        const totalPages = Math.max(0, Math.round(Number(nextItem.meta.totalPages || 0)));
-        const currentPages = Math.max(0, Math.round(Number(nextItem.meta.pagesRead || 0)));
+        const totalPages = Number(nextItem.meta.totalPages || 0);
+        const currentPages = Number(nextItem.meta.pagesRead || 0);
 
-        if (totalPages > 0) {
+        if (Number.isSafeInteger(totalPages) && totalPages > 0 &&
+            Number.isSafeInteger(currentPages) && currentPages >= 0 &&
+            currentPages <= totalPages) {
           const stepPages = Math.max(1, Math.ceil(totalPages * 0.1));
-          const nextPages = Math.min(totalPages, currentPages + stepPages);
+          const nextPages = currentPages +
+            Math.min(stepPages, totalPages - currentPages);
 
           nextItem.meta.totalPages = totalPages;
           nextItem.meta.pagesRead = nextPages;
-          nextProgress = Math.round((nextPages / totalPages) * 100);
+          nextProgress = (nextPages / totalPages) * 100;
+          delete nextItem.consumptionPayload;
+          nextItem.bookProgressMode = "absolute";
         } else {
           nextProgress = Math.min(100, Math.max(10, currentProgress + 10));
         }
@@ -2699,9 +2756,25 @@ const LibraryUI = (() => {
 
       nextItem.progress = Math.max(0, Math.min(100, nextProgress));
 
-      const updatedItem = assertLibraryItemWithId(
+      nextItem.includeUndoReceipt = true;
+
+      if (typeof sourceItem.updatedAt === "string") {
+        nextItem.expectedUpdatedAt = sourceItem.updatedAt;
+      }
+
+      const mutation = assertLibraryMutationOk(
         await ApiClient.updateLibraryItem(nextItem, { logActivity: true }),
         "resume_failed"
+      );
+
+      const updatedItem = assertLibraryItemWithId(
+        mutation,
+        "resume_failed"
+      );
+
+      const undo = createLibraryQuickUndo(
+        normalizedItemId,
+        mutation.undoToken
       );
 
       const res = {
@@ -2740,44 +2813,8 @@ const LibraryUI = (() => {
         message,
         type: justCompleted ? "success" : "info",
         duration: 5200,
-        actionLabel: snapshotBefore ? t("common_undo") : null,
-        onAction: snapshotBefore
-          ? async () => {
-              try {
-                assertLibraryMutationOk(
-                  await ApiClient.updateLibraryItem(snapshotBefore, { logActivity: false }),
-                  "undo_failed"
-                );
-
-                assertLibraryMutationOk(
-                  await ApiClient.undoActivitiesForItemSince(normalizedItemId, sinceIso),
-                  "undo_activities_failed"
-                );
-
-                assertLibraryMutationOk(
-                  await ApiClient.undoConsumptionHistoryForItemSince(normalizedItemId, sinceIso),
-                  "undo_consumption_history_failed"
-                );
-
-                flashLibraryCard(normalizedItemId);
-
-                window.toast?.({
-                  title: t("library_quick_progress_undo_success_title"),
-                  message: t("library_quick_progress_undo_success_message"),
-                  type: "success",
-                  duration: 2400
-                });
-              } catch (e) {
-                console.error(e);
-                window.toast?.({
-                  title: t("library_quick_progress_undo_error_title"),
-                  message: getLibraryUndoErrorMessage(e),
-                  type: "error",
-                  duration: 3200
-                });
-              }
-            }
-          : null
+        actionLabel: undo ? t("common_undo") : null,
+        onAction: undo
       });
 
       return { ok: true, res };
@@ -2803,20 +2840,17 @@ const LibraryUI = (() => {
     try {
       if (!normalizedItemId) return { ok: false };
 
-      // Snapshot previo
-      let snapshotBefore = null;
-      try {
-        snapshotBefore = await ApiClient.getLibraryItemById(normalizedItemId);
-        if (!snapshotBefore || !snapshotBefore.id) snapshotBefore = null;
-      } catch (_) {
-        snapshotBefore = null;
-      }
-
-      const sinceIso = new Date(Date.now() - 2000).toISOString();
-
       const res = assertLibraryMutationOk(
-        await ApiClient.completeLibraryItem(normalizedItemId),
+        await ApiClient.completeLibraryItem(
+          normalizedItemId,
+          { includeUndoReceipt: true }
+        ),
         "complete_failed"
+      );
+
+      const undo = createLibraryQuickUndo(
+        normalizedItemId,
+        res.undoToken
       );
 
       // Feedback visual inmediato
@@ -2827,45 +2861,8 @@ const LibraryUI = (() => {
         message: t("library_quick_progress_completed_message"),
         type: "success",
         duration: 5200,
-        actionLabel: snapshotBefore ? t("common_undo") : null,
-        onAction: snapshotBefore
-          ? async () => {
-              try {
-                assertLibraryMutationOk(
-                  await ApiClient.updateLibraryItem(snapshotBefore, { logActivity: false }),
-                  "undo_failed"
-                );
-
-                assertLibraryMutationOk(
-                  await ApiClient.undoActivitiesForItemSince(normalizedItemId, sinceIso),
-                  "undo_activities_failed"
-                );
-
-                assertLibraryMutationOk(
-                  await ApiClient.undoConsumptionHistoryForItemSince(normalizedItemId, sinceIso),
-                  "undo_consumption_history_failed"
-                );
-
-                // FX de confirmación al restaurar
-                flashLibraryCard(normalizedItemId);
-
-                window.toast?.({
-                  title: t("library_quick_progress_undo_success_title"),
-                  message: t("library_quick_progress_undo_success_message"),
-                  type: "success",
-                  duration: 2400
-                });
-              } catch (e) {
-                console.error(e);
-                window.toast?.({
-                  title: t("library_quick_progress_undo_error_title"),
-                  message: getLibraryUndoErrorMessage(e),
-                  type: "error",
-                  duration: 3200
-                });
-              }
-            }
-          : null
+        actionLabel: undo ? t("common_undo") : null,
+        onAction: undo
       });
 
       return { ok: true, res };
@@ -4061,24 +4058,27 @@ async function saveLibraryItem(updatedItem) {
   // UX: evitar salto si el guardado cambia updatedAt y reordena
   try { window.LibraryUI?._captureAnchor?.(updatedItem.id); } catch (_) {}
 
-  // Snapshot previo (para Deshacer)
-  let snapshotBefore = null;
-  try {
-    snapshotBefore = await ApiClient.getLibraryItemById(updatedItem.id);
-    if (!snapshotBefore || !snapshotBefore.id) snapshotBefore = null;
-  } catch (_) {
-    snapshotBefore = null;
-  }
-
-  // Marcador temporal para poder deshacer activities creadas por ESTE guardado.
-  // Usamos un pequeño margen hacia atrás para cubrir el timing del addActivity interno.
-  const sinceIso = new Date(Date.now() - 2000).toISOString();
+  // Solicitar un recibo emitido por el servidor.
+  // No solicitar snapshots al cliente ni borrar por fechas.
+  updatedItem = {
+    ...updatedItem,
+    includeUndoReceipt: true
+  };
 
   try {
     const res = assertLibraryMutationOk(
       await ApiClient.updateLibraryItem(updatedItem, { logActivity: true }),
       "update_failed"
     );
+
+    const undoToken =
+      typeof res.undoToken === "string" &&
+      /^[a-f0-9]{64}$/.test(res.undoToken)
+        ? res.undoToken
+        : null;
+
+    let undoInFlight = false;
+    let undoDone = false;
 
     closeProgressModal();
 
@@ -4092,19 +4092,22 @@ async function saveLibraryItem(updatedItem) {
       message: justCompleted ? t("library_progress_completed_message") : t("library_progress_updated_message"),
       type: justCompleted ? "success" : "info",
       duration: 5200,
-      actionLabel: snapshotBefore ? t("common_undo") : null,
-      onAction: snapshotBefore ? async () => {
+      actionLabel: undoToken ? t("common_undo") : null,
+      onAction: undoToken ? async () => {
+        if (undoInFlight || undoDone) return;
+
+        undoInFlight = true;
+
         try {
-          // 1) Restaurar item SIN volver a registrar activity
           assertLibraryMutationOk(
-            await ApiClient.updateLibraryItem(snapshotBefore, { logActivity: false }),
+            await ApiClient.undoLibraryUpdate(
+              updatedItem.id,
+              undoToken
+            ),
             "undo_failed"
           );
 
-          assertLibraryMutationOk(
-            await ApiClient.undoActivitiesForItemSince(updatedItem.id, sinceIso),
-            "undo_activities_failed"
-          );
+          undoDone = true;
 
           flashLibraryCard(updatedItem.id);
 
@@ -4122,6 +4125,8 @@ async function saveLibraryItem(updatedItem) {
             type: "error",
             duration: 3200
           });
+        } finally {
+          undoInFlight = false;
         }
       } : null
     });
@@ -4254,20 +4259,48 @@ function showProgressErrors(errors) {
   saveBtn.disabled = true;
 }
 
+// HOME-04B2B: cantidades de sesion explicitas, nunca inferidas del acumulado.
+function readProgressSessionAmount(body) {
+  const input = body?.querySelector('[name="sessionAmount"]');
+  if (!input) return null;
+  if (input.validity?.badInput) return NaN;
+  const raw = String(input.value ?? "").trim();
+  return raw === "" ? null : Number(raw);
+}
+
+function buildProgressSessionPayload(type, amount) {
+  if (type === "book" && Number.isSafeInteger(amount) && amount > 0) {
+    return { eventType: "pages_read", pages: amount };
+  }
+  if (type === "game" && Number.isFinite(amount) && amount > 0) {
+    return { eventType: "played", durationHours: amount };
+  }
+  return null;
+}
+
 function validateProgress(item, values) {
   const errors = [];
 
   if (!item) return [t("library_progress_item_not_found")];
 
+  if ((item.type === "book" || item.type === "game") &&
+      values.sessionAmount != null &&
+      !buildProgressSessionPayload(item.type, values.sessionAmount)) {
+    errors.push(t(item.type === "book"
+      ? "library_session_pages_invalid" : "library_session_hours_invalid"));
+  }
+
   if (item.type === "book") {
     const pagesRead = Number(values.pagesRead);
     const totalPages = Number(values.totalPages);
 
-    if (!Number.isFinite(totalPages) || totalPages <= 0) {
+    if (String(values.totalPages ?? "").trim() === "" ||
+        !Number.isSafeInteger(totalPages) || totalPages <= 0) {
       errors.push(t("library_progress_total_pages_invalid"));
     }
 
-    if (!Number.isFinite(pagesRead) || pagesRead < 0) {
+    if (String(values.pagesRead ?? "").trim() === "" ||
+        !Number.isSafeInteger(pagesRead) || pagesRead < 0) {
       errors.push(t("library_progress_pages_read_invalid"));
     }
 
@@ -4331,6 +4364,25 @@ function validateProgress(item, values) {
   return errors;
 }
 
+function formatBookProgressPreview(pages, total, lang) {
+  if (String(pages ?? "").trim() === "" ||
+      String(total ?? "").trim() === "") return "—";
+
+  const read = Number(pages);
+  const maximum = Number(total);
+
+  if (!Number.isSafeInteger(read) || read < 0 ||
+      !Number.isSafeInteger(maximum) || maximum <= 0 ||
+      read > maximum) return "—";
+
+  const pct = (read / maximum) * 100;
+
+  return new Intl.NumberFormat(
+    lang === "en" ? "en-US" : "es-ES",
+    { style: "percent", maximumFractionDigits: 1 }
+  ).format((pct < 100 ? Math.min(pct, 99.9) : pct) / 100);
+}
+
 function wireLiveProgressValidation(item) {
   const body = document.getElementById("progressModalBody");
   if (!body) return;
@@ -4344,10 +4396,31 @@ function wireLiveProgressValidation(item) {
       progress: body?.querySelector('[name="progress"]')?.value,
       hoursPlayed: body?.querySelector('[name="hoursPlayed"]')?.value,
       movieStatus: body?.querySelector('[name="movieStatus"]')?.value,
+      sessionAmount: readProgressSessionAmount(body),
     };
 
     const errs = validateProgress(item, values);
     showProgressErrors(errs);
+
+    if (item.type === "book") {
+      const preview = body.querySelector("#pm_bookProgressPreview");
+      const bar = body.querySelector("#pm_bookProgressBar");
+
+      const label = formatBookProgressPreview(
+        values.pagesRead,
+        values.totalPages,
+        window.I18n?.getLang?.()
+      );
+
+      if (preview) preview.textContent = label;
+
+      if (bar) {
+        bar.value = label === "—"
+          ? 0
+          : (Number(values.pagesRead) /
+             Number(values.totalPages)) * 100;
+      }
+    }
   };
 
   body.querySelectorAll("input, select").forEach(el => {
@@ -4519,7 +4592,13 @@ function renderBookConsumptionHistory(history = []) {
     .filter((event) => event?.eventType === "read_completed")
     .sort((a, b) => new Date(b?.occurredAt || 0) - new Date(a?.occurredAt || 0));
 
-  const items = reads
+  // Mantener el contador de lecturas completas separado de las sesiones.
+  const sessions = (Array.isArray(history) ? history : [])
+    .filter((event) => event?.eventType === "pages_read" &&
+      event.contentType === "book" &&
+      Number.isSafeInteger(event.meta?.pages) && event.meta.pages > 0);
+  const items = [...reads, ...sessions]
+    .sort((a, b) => new Date(b?.occurredAt || 0) - new Date(a?.occurredAt || 0))
     .map((event) => {
       const label = formatConsumptionHistoryDate(event?.occurredAt);
 
@@ -4527,7 +4606,9 @@ function renderBookConsumptionHistory(history = []) {
 
       return `
         <li class="consumption-history-item">
-          <span>${_libraryHtmlT("library_history_book_read")}</span>
+          <span>${event.eventType === "pages_read"
+            ? _libraryHtmlT("library_history_book_session_pages", { pages: event.meta.pages })
+            : _libraryHtmlT("library_history_book_read")}</span>
           <time datetime="${_escapeLibraryHtml(event.occurredAt || "")}">
             ${_escapeLibraryHtml(label)}
           </time>
@@ -4751,22 +4832,23 @@ async function recordMovieRewatch(itemId, occurredAt) {
   });
 }
 
-async function openProgressModal(itemId) {
+async function openProgressModal(itemId, {
+  lastFocusEl = __progressModalLastFocus,
+  canOpen = () => true
+} = {}) {
   const modal = document.getElementById("progressModal");
   const body = document.getElementById("progressModalBody");
   const title = document.getElementById("progressModalTitle");
 
-  if (!modal || !body || !title) return;
+  if (!modal || !body || !title || !window.UIModal || !canOpen()) return false;
 
   const normalizedItemId = _normalizeLibraryItemId(itemId);
   const item = await getLibraryItemById(normalizedItemId);
+  if (!canOpen()) return false;
   if (!item) {
     showProgressItemLoadError();
-    return;
+    return false;
   }
-
-  modal.dataset.itemId = normalizedItemId;
-  title.textContent = `${t("library_edit_progress")} · ${item.title || ""}`;
 
   item.meta = normalizeProgressModalMeta(item.meta);
 
@@ -4781,6 +4863,8 @@ async function openProgressModal(itemId) {
     consumptionHistory = [];
   }
 
+  if (!canOpen()) return false;
+
   let seriesConsumptionSummary = null;
 
   if (item.type === "serie") {
@@ -4793,10 +4877,21 @@ async function openProgressModal(itemId) {
     }
   }
 
+  if (!canOpen()) return false;
+
+  modal.dataset.itemId = normalizedItemId;
+  modal.dataset.bookProgressUpdatedAt = item.type === "book"
+    ? String(item.updatedAt || "")
+    : "";
+  title.textContent = `${t("library_edit_progress")} · ${item.title || ""}`;
+
   // Formularios por tipo
   if (item.type === "book") {
     const read = _safeNumberInputValue(item.meta.pagesRead, 0);
-    const total = _safeNumberInputValue(item.meta.totalPages, 1);
+    const rawTotal = Number(item.meta.totalPages);
+    const total = Number.isSafeInteger(rawTotal) && rawTotal > 0
+      ? rawTotal
+      : "";
     const isCompleted =
       item.status === "completed" ||
       Number(item.progress ?? 0) >= 100;
@@ -4808,16 +4903,25 @@ async function openProgressModal(itemId) {
 
     body.innerHTML = `
       <div class="modal-field">
-        <label>${_libraryHtmlT("library_progress_pages_read")}</label>
-        <input id="pm_pagesRead" name="pagesRead" type="number" min="0" value="${read}">
+        <label for="pm_pagesRead">${_libraryHtmlT("library_progress_pages_read")}</label>
+        <input id="pm_pagesRead" name="pagesRead" type="number" min="0" step="1" required value="${read}">
       </div>
       <div class="modal-field">
-        <label>${_libraryHtmlT("library_progress_total_pages")}</label>
-        <input id="pm_totalPages" name="totalPages" type="number" min="1" value="${total}">
+        <label for="pm_totalPages">${_libraryHtmlT("library_progress_total_pages")}</label>
+        <input id="pm_totalPages" name="totalPages" type="number" min="1" step="1" required value="${total}">
       </div>
       <p class="progress-modal-hint">
         ${_libraryHtmlT("library_progress_auto_percent")}
       </p>
+
+      <div class="modal-field">
+        <label for="pm_bookProgressBar">${_libraryHtmlT("library_progress_percent_completed")}</label>
+        <output id="pm_bookProgressPreview" for="pm_pagesRead pm_totalPages" aria-live="polite">—</output>
+        <progress id="pm_bookProgressBar" max="100" value="0"></progress>
+      </div>
+
+      <details>
+        <summary>${_libraryHtmlT("library_history_title")}</summary>
 
       ${isCompleted ? `
         <div class="modal-field">
@@ -4839,7 +4943,10 @@ async function openProgressModal(itemId) {
         </button>
       ` : ""}
 
+
+
       ${renderBookConsumptionHistory(consumptionHistory)}
+      </details>
     `;
   } else if (item.type === "serie") {
     const s = _safeNumberInputValue(item.meta.season, 1);
@@ -4858,6 +4965,15 @@ async function openProgressModal(itemId) {
         <label>${_libraryHtmlT("library_progress_percent_optional")}</label>
         <input id="pm_percent" name="progress" type="number" min="0" max="100" value="${pct}">
       </div>
+      <p class="progress-modal-hint">
+        ${_libraryHtmlT("library_progress_series_position_hint")}
+        ${
+          item.source === "tmdb" &&
+          String(item.externalId ?? "").trim()
+            ? _libraryHtmlT("library_progress_series_unwatch_hint")
+            : ""
+        }
+      </p>
       ${renderSeriesConsumptionHistory(seriesConsumptionSummary)}
     `;
   } else if (item.type === "game") {
@@ -4901,6 +5017,12 @@ async function openProgressModal(itemId) {
           ${_libraryHtmlT("library_game_completion_action")}
         </button>
       ` : ""}
+
+      <div class="modal-field">
+        <label for="pm_sessionHours">${_libraryHtmlT("library_session_hours_label")}</label>
+        <input id="pm_sessionHours" name="sessionAmount" type="number" min="0" step="any" aria-describedby="pm_sessionHoursHint">
+        <p id="pm_sessionHoursHint" class="progress-modal-hint">${_libraryHtmlT("library_session_amount_hint")}</p>
+      </div>
 
       ${renderGameConsumptionHistory(consumptionHistory)}
     `;
@@ -4956,8 +5078,9 @@ async function openProgressModal(itemId) {
 
   window.UIModal?.open(modal, {
     initialFocusSelector: "#saveProgressBtn",
-    lastFocusEl: __progressModalLastFocus
+    lastFocusEl
   });
+  return true;
 }
 
 function closeProgressModal() {
@@ -5024,6 +5147,7 @@ async function saveProgressModal() {
     progress: body?.querySelector('[name="progress"]')?.value,
     hoursPlayed: body?.querySelector('[name="hoursPlayed"]')?.value,
     movieStatus: body?.querySelector('[name="movieStatus"]')?.value,
+    sessionAmount: readProgressSessionAmount(body),
   };
 
   const errors = validateProgress(item, values);
@@ -5068,11 +5192,33 @@ async function saveProgressModal() {
   computeProgressForItem(item);
   normalizeStatus(item);
 
+  if (item.type === "book") {
+    item.status = item.progress >= 100
+      ? "completed"
+      : item.progress <= 0
+        ? "not_started"
+        : "reading";
+  }
+
   item.updatedAt = new Date().toISOString();
   if (!item.createdAt) item.createdAt = item.updatedAt;
   delete item.lastActivityAt;
 
   try {
+    // Solo el comando de esta sesion; no persistirlo como propiedad de biblioteca.
+    const sessionPayload = buildProgressSessionPayload(item.type, values.sessionAmount);
+    delete item.consumptionPayload;
+    delete item.bookProgressMode;
+
+    if (item.type === "book") {
+      item.bookProgressMode = "absolute";
+
+      if (modal.dataset.bookProgressUpdatedAt) {
+        item.expectedUpdatedAt = modal.dataset.bookProgressUpdatedAt;
+      }
+    } else if (sessionPayload) {
+      item.consumptionPayload = sessionPayload;
+    }
     await saveLibraryItem(item);
   } finally {
     restoreControls(true);

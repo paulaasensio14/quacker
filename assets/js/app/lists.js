@@ -2892,6 +2892,70 @@ const ListsModule = (() => {
   }
 
 
+  // NEW-06: acceso colaborativo desde Inicio.
+  function openHomeCollaborativeListModal(triggerEl) {
+    const mount = document.getElementById(
+      "ds09NewHomeMount"
+    );
+
+    const slot = mount?.querySelector(
+      '[data-ds09-new-slot="collaboration"]'
+    );
+
+    const button = slot?.querySelector(
+      "button[data-ds09-new-collaboration-action]"
+    );
+
+    if (
+      !document.getElementById("view-home")
+        ?.classList.contains("is-active") ||
+      !mount ||
+      mount.hidden ||
+      !slot ||
+      slot.hidden ||
+      !button ||
+      button !== triggerEl ||
+      !mount.contains(button) ||
+      document.querySelector(".modal-overlay.is-open")
+    ) return false;
+
+    const modal = document.getElementById("listModal");
+
+    const visibility = document.getElementById(
+      "lm_visibility"
+    );
+
+    const save = document.getElementById("saveListModal");
+
+    if (
+      !modal ||
+      !visibility ||
+      !save ||
+      save.dataset.busy === "1" ||
+      !Array.from(visibility.options || [])
+        .some(option => option.value === "collab")
+    ) return false;
+
+    // UIModal guardara este foco para recuperarlo
+    // al cerrar o cancelar el formulario.
+    button.focus({ preventScroll: true });
+
+    openListModal(null);
+
+    if (!modal.classList.contains("is-open")) {
+      return false;
+    }
+
+    // Solo preseleccionar. El usuario puede cambiarlo.
+    visibility.value = "collab";
+
+    // Nunca heredar una solicitud anterior de Biblioteca.
+    __returnToAddToListItemId = null;
+
+    return visibility.value === "collab";
+  }
+  // FIN NEW-06: acceso colaborativo desde Inicio.
+
   function openListModal(listId = null) {
     const modal = document.getElementById("listModal");
     if (!modal) return;
@@ -4153,6 +4217,18 @@ const ListsModule = (() => {
 
     // Abrir "Nueva lista" desde otros módulos (ej: modal "Añadir a listas" de Biblioteca)
     document.addEventListener("quacker:lists-create-request", (e) => {
+      if (e?.detail?.origin === "home-onboarding") {
+        try {
+          openHomeCollaborativeListModal(
+            e.detail.triggerEl
+          );
+        } catch (err) {
+          console.error(err);
+        }
+
+        return;
+      }
+
       __returnToAddToListItemId = _normalizeId(e?.detail?.returnToAddToListItemId) || null;
 
       try {

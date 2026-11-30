@@ -190,6 +190,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       scheduleNotificationsRefresh();
     }
 
+    // HOME-04B3A: sesiones, relecturas y visionados independientes.
+    // Usar el mismo planificador; no duplicar listeners ni refrescar notificaciones.
+    if (kind === "consumptionHistory") {
+      scheduleHomeRefresh();
+    }
+
     // 1.b) Si estás en Perfil y cambia el usuario, recargamos el formulario
     const isProfileActive = document.querySelector("#view-profile")?.classList.contains("is-active");
     if (isProfileActive && kind === "user") {

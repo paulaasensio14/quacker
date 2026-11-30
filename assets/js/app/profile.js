@@ -28,6 +28,10 @@ const ProfileModule = (() => {
   ]);
 
   let initialPrivacy = null;
+  let privacyReviewAvailable = false;
+  let privacyLoading = false;
+  let privacySaving = false;
+  let privacyLoadGeneration = 0;
 
   const FAVORITE_TYPES = Object.freeze([
     "pelicula",
@@ -1038,14 +1042,29 @@ const ProfileModule = (() => {
     );
   }
 
+  function setPrivacyInputsDisabled(disabled) {
+    for (const input of document.querySelectorAll(
+      "#profilePrivacyForm [data-privacy-field]"
+    )) {
+      input.disabled = disabled;
+    }
+  }
+
   function updatePrivacySaveButtonState() {
     const btn = $("#profilePrivacySaveBtn");
     if (!btn) return;
 
-    btn.disabled = samePrivacy(
-      initialPrivacy,
-      getPrivacyFormData()
-    );
+    btn.disabled =
+      privacyLoading ||
+      privacySaving ||
+      !initialPrivacy ||
+      (
+        !privacyReviewAvailable &&
+        samePrivacy(
+          initialPrivacy,
+          getPrivacyFormData()
+        )
+      );
   }
 
   function renderPrivacyForm(privacy = {}) {
@@ -1083,16 +1102,47 @@ const ProfileModule = (() => {
   }
 
   async function loadPrivacyIntoForm() {
+    if (privacySaving) return;
+
+    const generation = ++privacyLoadGeneration;
+
+    initialPrivacy = null;
+    privacyReviewAvailable = false;
+    privacyLoading = true;
+
+    setPrivacyInputsDisabled(true);
+    updatePrivacySaveButtonState();
+
     try {
-      const privacy = await ApiClient.getUserPrivacy();
+      const [privacy, onboarding] = await Promise.all([
+        ApiClient.getUserPrivacy(),
+
+        Promise.resolve()
+          .then(() => ApiClient.getHomeOnboardingSteps())
+          .catch(() => null)
+      ]);
+
+      if (generation !== privacyLoadGeneration) {
+        return;
+      }
 
       initialPrivacy =
         normalizePrivacyFormState(privacy);
 
+      privacyReviewAvailable =
+        onboarding?.variant === "new" &&
+        onboarding.steps?.privacy === false;
+
       renderPrivacyForm(initialPrivacy);
       showPrivacyErrors([]);
-      updatePrivacySaveButtonState();
     } catch (err) {
+      if (generation !== privacyLoadGeneration) {
+        return;
+      }
+
+      initialPrivacy = null;
+      privacyReviewAvailable = false;
+
       console.error(
         "ProfileModule: failed to load privacy",
         err
@@ -1101,6 +1151,12 @@ const ProfileModule = (() => {
       showPrivacyErrors([
         t("profile_privacy_load_error")
       ]);
+    } finally {
+      if (generation === privacyLoadGeneration) {
+        privacyLoading = false;
+        setPrivacyInputsDisabled(!initialPrivacy);
+        updatePrivacySaveButtonState();
+      }
     }
   }
 
@@ -2293,7 +2349,20 @@ const ProfileModule = (() => {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
 
+      if (
+        privacyLoading ||
+        privacySaving ||
+        !initialPrivacy ||
+        !saveBtn ||
+        saveBtn.disabled
+      ) {
+        return;
+      }
+
       const payload = getPrivacyFormData();
+
+      privacySaving = true;
+      setPrivacyInputsDisabled(true);
 
       if (saveBtn) {
         saveBtn.disabled = true;
@@ -2306,6 +2375,8 @@ const ProfileModule = (() => {
 
         initialPrivacy =
           normalizePrivacyFormState(updated);
+
+        privacyReviewAvailable = false;
 
         renderPrivacyForm(initialPrivacy);
         showPrivacyErrors([]);
@@ -2325,6 +2396,9 @@ const ProfileModule = (() => {
           t("profile_privacy_save_error")
         ]);
       } finally {
+        privacySaving = false;
+        setPrivacyInputsDisabled(!initialPrivacy);
+
         if (saveBtn) {
           saveBtn.textContent = t("profile_privacy_save");
           updatePrivacySaveButtonState();
