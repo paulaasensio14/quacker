@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="assets/css/design-cards.css">
   <link rel="stylesheet" href="assets/css/design-confirmations.css">
   <link rel="stylesheet" href="assets/css/design-navigation.css">
+  <link rel="stylesheet" href="assets/css/design-home-skeleton.css">
   <link rel="stylesheet" href="assets/css/design-home.css">
   <link rel="stylesheet" href="assets/css/design-feedback.css">
 
@@ -494,6 +495,107 @@
             </div>
           </div>
         </template>
+
+        <!-- DS-09: estado visual de carga inicial de Inicio -->
+        <div id="ds09HomeSkeleton" aria-hidden="true" inert>
+
+          <div class="ds09-skeleton-header">
+            <div class="ds09-skeleton-shape ds09-skeleton-eyebrow"></div>
+            <div class="ds09-skeleton-shape ds09-skeleton-heading"></div>
+          </div>
+
+          <div class="ds09-skeleton-layout">
+
+            <div class="ds09-skeleton-main">
+
+              <div class="ds09-skeleton-section">
+                <div class="ds09-skeleton-shape ds09-skeleton-section-title"></div>
+
+                <div class="ds09-skeleton-cards">
+              <div class="ds09-skeleton-card">
+                <div class="ds09-skeleton-shape ds09-skeleton-cover"></div>
+                <div class="ds09-skeleton-card-body">
+                  <div class="ds09-skeleton-shape ds09-skeleton-chip"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-line ds09-skeleton-line-title"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-line ds09-skeleton-line-meta"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-progress"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-button"></div>
+                </div>
+              </div>
+              <div class="ds09-skeleton-card">
+                <div class="ds09-skeleton-shape ds09-skeleton-cover"></div>
+                <div class="ds09-skeleton-card-body">
+                  <div class="ds09-skeleton-shape ds09-skeleton-chip"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-line ds09-skeleton-line-title"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-line ds09-skeleton-line-meta"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-progress"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-button"></div>
+                </div>
+              </div>
+              <div class="ds09-skeleton-card">
+                <div class="ds09-skeleton-shape ds09-skeleton-cover"></div>
+                <div class="ds09-skeleton-card-body">
+                  <div class="ds09-skeleton-shape ds09-skeleton-chip"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-line ds09-skeleton-line-title"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-line ds09-skeleton-line-meta"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-progress"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-button"></div>
+                </div>
+              </div>
+              <div class="ds09-skeleton-card">
+                <div class="ds09-skeleton-shape ds09-skeleton-cover"></div>
+                <div class="ds09-skeleton-card-body">
+                  <div class="ds09-skeleton-shape ds09-skeleton-chip"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-line ds09-skeleton-line-title"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-line ds09-skeleton-line-meta"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-progress"></div>
+                  <div class="ds09-skeleton-shape ds09-skeleton-button"></div>
+                </div>
+              </div>
+                </div>
+              </div>
+
+              <div class="ds09-skeleton-section">
+                <div class="ds09-skeleton-shape ds09-skeleton-section-title ds09-skeleton-section-title-short"></div>
+
+                <div class="ds09-skeleton-posters">
+              <div class="ds09-skeleton-poster">
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-cover"></div>
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-title"></div>
+              </div>
+              <div class="ds09-skeleton-poster">
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-cover"></div>
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-title"></div>
+              </div>
+              <div class="ds09-skeleton-poster">
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-cover"></div>
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-title"></div>
+              </div>
+              <div class="ds09-skeleton-poster">
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-cover"></div>
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-title"></div>
+              </div>
+              <div class="ds09-skeleton-poster">
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-cover"></div>
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-title"></div>
+              </div>
+              <div class="ds09-skeleton-poster">
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-cover"></div>
+                <div class="ds09-skeleton-shape ds09-skeleton-poster-title"></div>
+              </div>
+                </div>
+              </div>
+
+            </div>
+
+            <div class="ds09-skeleton-aside">
+              <div class="ds09-skeleton-shape ds09-skeleton-panel ds09-skeleton-panel-large"></div>
+              <div class="ds09-skeleton-shape ds09-skeleton-panel ds09-skeleton-panel-small"></div>
+            </div>
+
+          </div>
+
+        </div>
 
         <div id="ds09HomeVariantStatus">
           <p id="ds09HomeVariantMessage" role="status" aria-live="polite" data-i18n="home_loading">Cargando…</p>
