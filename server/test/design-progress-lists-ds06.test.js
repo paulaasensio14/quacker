@@ -134,7 +134,7 @@ test("DS-06.2: textos dinamicos de Continuar seguros", () => {
   );
   assert.match(
     home,
-    /\$\{_escapeHomeAttribute\(item\.progressLabel\)\}/
+    /\$\{_escapeHomeAttribute\(progressDetailLabel\)\}/
   );
   assert.match(
     home,

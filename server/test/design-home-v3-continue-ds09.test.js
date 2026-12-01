@@ -37,7 +37,11 @@ test("DS-09 V3.2: conserva filtros y acciones reales", () => {
   assert.ok(render.includes("applyProgressTick(id, btn)"));
   assert.ok(render.includes("if (btn.disabled) return"));
   assert.ok(render.includes('btn.dataset.busy === "1"'));
-  assert.ok(render.includes("statusMatches(item, cwStatusFilter)"));
+  assert.ok(render.includes('statusMatches(item, "in_progress")'));
+  assert.ok(render.includes("pct > 0 && pct < 100"));
+  assert.ok(!render.includes("cwStatusFilter"));
+  assert.ok(!html.includes("cw-status-pill"));
+  assert.ok(!html.includes('id="btnGoLibraryFromContinue"'));
   assert.ok(logic.includes("function renderContinueSkeleton("));
 });
 

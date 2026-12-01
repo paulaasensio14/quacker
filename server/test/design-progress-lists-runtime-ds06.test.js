@@ -130,7 +130,7 @@ test("DS-06.2 runtime: textos visibles de Continuar", () => {
 
   assert.match(
     homeCards,
-    /\$\{_escapeHomeAttribute\(item\.progressLabel\)\}/
+    /\$\{_escapeHomeAttribute\(progressDetailLabel\)\}/
   );
 
   assert.match(
@@ -141,6 +141,155 @@ test("DS-06.2 runtime: textos visibles de Continuar", () => {
   assert.doesNotMatch(
     homeCards,
     /\$\{item\.(?:title|platform|progressLabel)\}/
+  );
+
+  // DS-09: la etiqueta derivada tambien debe escaparse.
+  assert.doesNotMatch(
+    homeCards,
+    /\$\{(?:rawProgressDetailLabel|progressDetailLabel)\}/
+  );
+
+  // Ejecutar el renderizado real de Continuar con la
+  // funcion original de escape, sin iniciar la aplicacion.
+  const rendererEndMarker = '.join("");';
+
+  const rendererEnd = homeCards.indexOf(
+    rendererEndMarker
+  );
+
+  assert.ok(rendererEnd >= 0);
+
+  const renderer = homeCards.slice(
+    0,
+    rendererEnd + rendererEndMarker.length
+  );
+
+  function renderProgressLabel(label, code = renderer) {
+    const item = Object.freeze({
+      id: "qa-ds062-security",
+      type: "serie",
+      title: "Contenido sintetico",
+      platform: "",
+      cover: "",
+      progressPercent: 20,
+      progressLabel: label
+    });
+
+    const continueGrid = {
+      innerHTML: ""
+    };
+
+    const bindings = {
+      continueGrid,
+      visibleItems: [item],
+      window: {
+        I18n: {
+          getLang: () => "es",
+          t: key => key === "library_progress_completed_suffix"
+            ? "completado"
+            : key
+        },
+        LibraryUI: {
+          renderLibraryTypeIcon: () => "<svg></svg>"
+        }
+      },
+      _normalizeHomeItemId: id => id,
+      _normalizeHomeCoverUrl: () => "",
+      _escapeHomeAttribute: escapeHome,
+      getTypeIconSvg: () => "<svg></svg>",
+      typeLabel: type => type,
+      formatMetaLine: () => "",
+      getHomeCardProgressLabel: type => `register_${type}`
+    };
+
+    const execute = new Function(
+      ...Object.keys(bindings),
+      code + "\nreturn continueGrid.innerHTML;"
+    );
+
+    const markup = execute(
+      ...Object.values(bindings)
+    );
+
+    assert.equal(item.progressLabel, label);
+    assert.equal(item.progressPercent, 20);
+
+    return markup;
+  }
+
+  const payload =
+    'Málaga & <img src=x onerror="alert(1)">';
+
+  const escapedPayload =
+    'Málaga &amp; &lt;img src=x onerror=&quot;alert(1)&quot;&gt;';
+
+  function assertSafeProgress(markup, expected) {
+    assert.ok(
+      markup.includes(`<span>${expected}</span>`),
+      "La etiqueta de progreso debe renderizarse escapada"
+    );
+
+    assert.ok(
+      !markup.includes("<img src=x"),
+      "El HTML inyectado no debe aparecer sin escapar"
+    );
+  }
+
+  // Texto independiente potencialmente peligroso.
+  assertSafeProgress(
+    renderProgressLabel(payload),
+    escapedPayload
+  );
+
+  // La limpieza del porcentaje no debe eliminar
+  // ni esquivar la proteccion de escape.
+  const labelWithPercentage =
+    `T1 · E3 · ${payload} · 20%`;
+
+  assertSafeProgress(
+    renderProgressLabel(labelWithPercentage),
+    `T1 · E3 · ${escapedPayload}`
+  );
+
+  // Una etiqueta independiente que comienza por un
+  // porcentaje no debe perder su escape ni su texto.
+  assertSafeProgress(
+    renderProgressLabel(`20% ${payload}`),
+    `20% ${escapedPayload}`
+  );
+
+  // Los caracteres normales siguen siendo legibles.
+  assertSafeProgress(
+    renderProgressLabel("Málaga · Niño's — 2026 · 20%"),
+    "Málaga · Niño's — 2026"
+  );
+
+  // Control negativo exclusivamente en memoria:
+  // demostrar que la prueba detecta la perdida de escape.
+  const safeExpression =
+    "${_escapeHomeAttribute(progressDetailLabel)}";
+
+  const unsafeExpression =
+    "${progressDetailLabel}";
+
+  assert.equal(
+    renderer.split(safeExpression).length,
+    2
+  );
+
+  const unsafeRenderer = renderer.replace(
+    safeExpression,
+    unsafeExpression
+  );
+
+  assert.notEqual(unsafeRenderer, renderer);
+
+  assert.throws(
+    () => assertSafeProgress(
+      renderProgressLabel(payload, unsafeRenderer),
+      escapedPayload
+    ),
+    { code: "ERR_ASSERTION" }
   );
 });
 
