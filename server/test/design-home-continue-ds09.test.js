@@ -37,8 +37,7 @@ function rule(selector) {
 test("DS-09.3: conserva filtros, progreso y estados existentes", () => {
   for (const id of [
     "continueGrid",
-    "continueCountLabel",
-    "btnGoLibraryFromContinue"
+    "continueCountLabel"
   ]) {
     assert.equal(
       html.split(`id="${id}"`).length - 1,
@@ -46,12 +45,11 @@ test("DS-09.3: conserva filtros, progreso y estados existentes", () => {
     );
   }
 
-  for (const selector of [
-    "cw-type-pill",
-    "cw-status-pill"
-  ]) {
-    assert.ok(html.includes(selector));
-  }
+  assert.ok(html.includes("cw-type-pill"));
+  assert.ok(!html.includes("cw-status-pill"));
+  assert.ok(!html.includes('id="btnGoLibraryFromContinue"'));
+  assert.ok(!logic.includes("btnGoLibraryFromContinue"));
+  assert.ok(!logic.includes("cwStatusFilter"));
 
   for (const fragment of [
     "function renderContinueWatching()",

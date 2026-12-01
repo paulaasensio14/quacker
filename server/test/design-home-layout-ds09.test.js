@@ -36,7 +36,6 @@ test("DS-09.1: conserva los controles existentes de Inicio", () => {
     "metricStreak",
     "continueGrid",
     "continueCountLabel",
-    "btnGoLibraryFromContinue",
     "lastActivityTitle",
     "btnViewAllActivity",
     "btnMarkLastActivity",
@@ -62,11 +61,8 @@ test("DS-09.1: conserva los controles existentes de Inicio", () => {
     assert.ok(home.includes(`data-type="${type}"`));
   }
 
-  for (const status of [
-    "in_progress", "not_started", "completed"
-  ]) {
-    assert.ok(home.includes(`data-status="${status}"`));
-  }
+  assert.ok(!home.includes("cw-status-pill"));
+  assert.ok(!home.includes('id="btnGoLibraryFromContinue"'));
 });
 
 test("DS-09.1: hoja propia despues de navegacion y antes de feedback", () => {

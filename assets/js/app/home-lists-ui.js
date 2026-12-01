@@ -2411,13 +2411,11 @@ async function renderHomeDashboard() {
   const CONTINUE_LIMIT = 4; // <-- ajusta a 6, 8, 10...
   const continueGrid = $("#continueGrid");
   const cwTypeButtons = $all(".cw-type-pill");
-  const cwStatusButtons = $all(".cw-status-pill");
   const continueCountLabel = $("#continueCountLabel");
 
   let cwAllItems = [];
   let cwVisibleIds = new Set();
   let cwTypeFilter = "all";
-  let cwStatusFilter = "in_progress";
   let lastResumedItemId = null;
 
   function renderContinueSkeleton(count = CONTINUE_LIMIT) {
@@ -2852,22 +2850,11 @@ async function renderHomeDashboard() {
       // Tipo
       if (cwTypeFilter !== "all" && item.type !== cwTypeFilter) return false;
 
-      // Estado basado en progreso real
-      if (cwStatusFilter === "in_progress") {
-        // SOLO 1..99
-        if (!(pct > 0 && pct < 100)) return false;
-      } else if (cwStatusFilter === "not_started") {
-        // SOLO 0
-        if (!(pct <= 0)) return false;
-      } else if (cwStatusFilter === "completed") {
-        // SOLO 100
-        if (!(pct >= 100 || item.status === "completed")) return false;
-      } else {
-        // all -> no hacemos nada
-      }
+      // Continuar muestra exclusivamente contenidos en progreso.
+      if (!(pct > 0 && pct < 100)) return false;
 
-      // Además, respetamos tu statusMatches por compatibilidad
-      if (!statusMatches(item, cwStatusFilter)) return false;
+      // Conservar la compatibilidad con los estados reales.
+      if (!statusMatches(item, "in_progress")) return false;
 
       return true;
     });
@@ -2875,8 +2862,6 @@ async function renderHomeDashboard() {
     // Ordenar por última actividad (más reciente primero)
     items.sort((a, b) => new Date(b.lastActivityAt) - new Date(a.lastActivityAt));
     const total = items.length;
-    const showAllBtn = document.getElementById("btnGoLibraryFromContinue");
-    const hasMoreThanLimit = total > CONTINUE_LIMIT;
     const visibleItems = items.slice(0, CONTINUE_LIMIT);
 
     // Guardar IDs visibles (los que realmente se pintan en "Continúa")
@@ -2892,14 +2877,9 @@ async function renderHomeDashboard() {
       continueCountLabel.textContent = `${total} ${window.I18n.t(countKey)}`;
     }
 
-    // Botón "Ver todo"
-    if (showAllBtn) {
-      showAllBtn.hidden = !hasMoreThanLimit;
-    }
-
     if (!total) {
       const hasLibraryItems = Array.isArray(cwAllItems) && cwAllItems.length > 0;
-      const isFilteredView = cwTypeFilter !== "all" || cwStatusFilter !== "in_progress";
+      const isFilteredView = cwTypeFilter !== "all";
 
       const emptyTitle = hasLibraryItems
         ? (isFilteredView
@@ -2959,14 +2939,11 @@ async function renderHomeDashboard() {
       if (btnContinueResetFilters) {
         btnContinueResetFilters.addEventListener("click", () => {
           cwTypeFilter = "all";
-          cwStatusFilter = "in_progress";
 
-          document.querySelectorAll(".cw-type-pill").forEach((btn) => {
-            btn.classList.toggle("active", btn.dataset.type === "all");
-          });
-
-          document.querySelectorAll(".cw-status-pill").forEach((btn) => {
-            btn.classList.toggle("active", btn.dataset.status === "in_progress");
+          cwTypeButtons.forEach((btn) => {
+            const selected = btn.dataset.type === "all";
+            btn.classList.toggle("active", selected);
+            btn.setAttribute("aria-pressed", String(selected));
           });
 
           renderContinueWatching();
@@ -3010,6 +2987,29 @@ async function renderHomeDashboard() {
         ? `<span class="cw-platform-pill">${_escapeHomeAttribute(item.platform)}</span>`
         : "";
       const footerLabel = pct >= 100 ? window.I18n.t("home_continue_completed") : progressPercentLabel;
+      // El porcentaje ya tiene su propia etiqueta visual.
+      // Conservamos los datos de episodio, paginas u horas.
+      const rawProgressDetailLabel = String(item.progressLabel ?? "")
+        .trim()
+        .replace(/(?:^|\s*[·•]\s*)\d+(?:[.,]\d+)?\s*%\s*$/u, "")
+        .trim();
+
+      // ApiClient tambien genera etiquetas como "35% completado".
+      // Retirar solo el porcentaje con su sufijo de traduccion conocido.
+      const percentageWithSuffix = rawProgressDetailLabel.match(
+        /^\d+(?:[.,]\d+)?\s*%\s+(.+)$/u
+      );
+      const translatedProgressSuffix = String(
+        window.I18n.t("library_progress_completed_suffix") ?? ""
+      ).trim();
+      const progressDetailLabel = percentageWithSuffix &&
+        (
+          percentageWithSuffix[1] === translatedProgressSuffix ||
+          percentageWithSuffix[1] === "completado"
+        )
+        ? ""
+        : rawProgressDetailLabel;
+
       const isCompleted = pct >= 100;
       const typeIconSvg = window.LibraryUI?.renderLibraryTypeIcon?.(item.type) || getTypeIconSvg(item.type);
       const typeIconLabel = typeLabel(item.type);
@@ -3041,7 +3041,7 @@ async function renderHomeDashboard() {
           </div>
           <div class="cw-meta">${_escapeHomeAttribute(formatMetaLine(item))}</div>
           <div class="cw-progress-label cw-progress-summary">
-            <span>${_escapeHomeAttribute(item.progressLabel)}</span>
+            <span>${_escapeHomeAttribute(progressDetailLabel)}</span>
             <span class="cw-progress-percent">${_escapeHomeAttribute(footerLabel)}</span>
           </div>
           <div class="cw-progress-bar">
@@ -5887,18 +5887,12 @@ window.HomeUI = {
     // Filtros de "Continúa donde lo dejaste"
     cwTypeButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
-        cwTypeButtons.forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
+        cwTypeButtons.forEach((b) => {
+          const selected = b === btn;
+          b.classList.toggle("active", selected);
+          b.setAttribute("aria-pressed", String(selected));
+        });
         cwTypeFilter = btn.dataset.type || "all";
-        renderContinueWatching();
-      });
-    });
-
-    cwStatusButtons.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        cwStatusButtons.forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        cwStatusFilter = btn.dataset.status || "in_progress";
         renderContinueWatching();
       });
     });
@@ -5938,16 +5932,6 @@ window.HomeUI = {
 
     // Render inicial defensivo (por si el router aún no disparó el primer view-change)
     refreshHomeIfActive();
-
-    // Botón "Ver todo" -> ir a Mi Biblioteca
-    const btnGoLibraryFromContinue = document.getElementById("btnGoLibraryFromContinue");
-    if (btnGoLibraryFromContinue) {
-      btnGoLibraryFromContinue.addEventListener("click", () => {
-        const libraryBtn = document.querySelector('.nav-item-btn[data-view="library"]');
-        if (libraryBtn) libraryBtn.click();
-        document.querySelector("main.app-main")?.scrollTo({ top: 0, behavior: "smooth" });
-      });
-    }
 
     // Botón de "Progreso hecho" en Última actividad
     const markLastActivityBtn = document.querySelector("#btnMarkLastActivity");
