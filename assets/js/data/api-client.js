@@ -7507,6 +7507,82 @@ if (externalSignal?.aborted) {
     );
   }
 
+  // QA-DS09-07: cache compartida de metadatos de emision.
+  // Solo contiene informacion publica del proveedor.
+  const _seriesLifecycleReadCache = new Map();
+  const _seriesLifecycleReadPending = new Map();
+  const _seriesLifecycleReadQueue = [];
+
+  let _seriesLifecycleReadActive = 0;
+
+  const SERIES_LIFECYCLE_READ_TTL = 30 * 60 * 1000;
+  const SERIES_LIFECYCLE_READ_RETRY = 60 * 1000;
+  const SERIES_LIFECYCLE_READ_LIMIT = 4;
+  const SERIES_LIFECYCLE_READ_CACHE_LIMIT = 512;
+
+  function _acquireSeriesLifecycleRead() {
+    return new Promise(resolve => {
+      if (_seriesLifecycleReadActive <
+          SERIES_LIFECYCLE_READ_LIMIT) {
+        _seriesLifecycleReadActive += 1;
+        resolve();
+      } else {
+        _seriesLifecycleReadQueue.push(resolve);
+      }
+    });
+  }
+
+  function _releaseSeriesLifecycleRead() {
+    const next = _seriesLifecycleReadQueue.shift();
+
+    if (next) {
+      next();
+    } else {
+      _seriesLifecycleReadActive -= 1;
+    }
+  }
+
+  function _rememberSeriesLifecycleRead(key, entry) {
+    _seriesLifecycleReadCache.delete(key);
+    _seriesLifecycleReadCache.set(key, entry);
+
+    while (_seriesLifecycleReadCache.size >
+           SERIES_LIFECYCLE_READ_CACHE_LIMIT) {
+      const oldest =
+        _seriesLifecycleReadCache.keys().next().value;
+
+      _seriesLifecycleReadCache.delete(oldest);
+    }
+  }
+
+  function _isValidSeriesLifecycleRead(data) {
+    if (
+      !data ||
+      typeof data !== "object" ||
+      Array.isArray(data) ||
+      typeof data.seriesStatus !== "string"
+    ) {
+      return false;
+    }
+
+    const validPointer = pointer =>
+      pointer === null ||
+      (
+        pointer &&
+        typeof pointer === "object" &&
+        Number.isSafeInteger(pointer.season) &&
+        pointer.season > 0 &&
+        Number.isSafeInteger(pointer.episode) &&
+        pointer.episode > 0 &&
+        typeof pointer.airDate === "string"
+      );
+
+    return (
+      validPointer(data.lastEpisodeToAir) &&
+      validPointer(data.nextEpisodeToAir)
+    );
+  }
+
   async function _getExploreSeriesLifecycle({
     source,
     type,
@@ -7517,10 +7593,69 @@ if (externalSignal?.aborted) {
       return null;
     }
 
-    return _httpJson(
-      "GET",
-      `/explore/item/${encodeURIComponent(source)}/${encodeURIComponent(type)}/${encodeURIComponent(externalId)}/lifecycle`
-    );
+    const safeSource =
+      String(source).trim().toLowerCase();
+
+    const safeExternalId =
+      String(externalId).trim();
+
+    if (!safeSource || !safeExternalId) return null;
+
+    const key = `${safeSource}:${safeExternalId}`;
+
+    const cached = _seriesLifecycleReadCache.get(key);
+
+    if (cached && cached.until > Date.now()) {
+      if (cached.error) throw cached.error;
+      return cached.value;
+    }
+
+    if (_seriesLifecycleReadPending.has(key)) {
+      return _seriesLifecycleReadPending.get(key);
+    }
+
+    const task = (async () => {
+      await _acquireSeriesLifecycleRead();
+
+      try {
+        const data = await _httpJson(
+          "GET",
+          `/explore/item/${encodeURIComponent(safeSource)}/${encodeURIComponent(type)}/${encodeURIComponent(safeExternalId)}/lifecycle`
+        );
+
+        if (!_isValidSeriesLifecycleRead(data)) {
+          throw new Error("invalid_series_lifecycle_response");
+        }
+
+        _rememberSeriesLifecycleRead(key, {
+          value: data,
+          until: Date.now() + SERIES_LIFECYCLE_READ_TTL
+        });
+
+        return data;
+      } catch (error) {
+        // No cachear errores de autenticacion.
+        if (error?.status !== 401 &&
+            error?.status !== 403) {
+          _rememberSeriesLifecycleRead(key, {
+            error,
+            until: Date.now() + SERIES_LIFECYCLE_READ_RETRY
+          });
+        }
+
+        throw error;
+      } finally {
+        _releaseSeriesLifecycleRead();
+      }
+    })();
+
+    _seriesLifecycleReadPending.set(key, task);
+
+    try {
+      return await task;
+    } finally {
+      _seriesLifecycleReadPending.delete(key);
+    }
   }
 
   function _hasDynamicSeriesStateChanged(
@@ -7960,11 +8095,7 @@ if (externalSignal?.aborted) {
     const seen = new Set();
 
     for (const item of items) {
-      if (
-        !item ||
-        item.type !== "serie" ||
-        String(item.source || "").trim().toLowerCase() !== "tmdb"
-      ) {
+      if (!_isHomeSeriesNewsItem(item)) {
         continue;
       }
 
@@ -7977,27 +8108,6 @@ if (externalSignal?.aborted) {
       const title = typeof item.title === "string"
         ? item.title.trim()
         : "";
-
-      if (!itemId || !externalId || !title) continue;
-
-      const status = String(item.status || "")
-        .trim()
-        .toLowerCase();
-
-      const progress = Number(item.progress || 0);
-
-      const following =
-        (
-          Number.isFinite(progress) &&
-          progress > 0
-        ) ||
-        [
-          "watching",
-          "in_progress",
-          "completed"
-        ].includes(status);
-
-      if (!following) continue;
 
       const meta = item.meta || {};
 
@@ -8100,6 +8210,18 @@ if (externalSignal?.aborted) {
     };
   }
 
+  function _isHomeSeriesNewsItem(item) {
+    return Boolean(
+      item &&
+      item.type === "serie" &&
+      String(item.source || "").trim().toLowerCase() === "tmdb" &&
+      _normalizeDataId(item.id) &&
+      String(item.externalId || "").trim() &&
+      typeof item.title === "string" &&
+      item.title.trim()
+    );
+  }
+
   async function getHomeSeriesNews(now = new Date()) {
     let items;
 
@@ -8124,7 +8246,47 @@ if (externalSignal?.aborted) {
       throw new Error("invalid_home_series_news_response");
     }
 
-    return _buildHomeSeriesNews(items, now);
+    if (!_isHttp()) {
+      return _buildHomeSeriesNews(items, now);
+    }
+
+    // QA-DS09-07: consultar emisiones sin alterar la biblioteca.
+    let partial = false;
+
+    const refreshed = await Promise.all(
+      items.map(async item => {
+        if (!_isHomeSeriesNewsItem(item)) return item;
+
+        try {
+          const lifecycle = await _getExploreSeriesLifecycle({
+            source: "tmdb",
+            type: "serie",
+            externalId: String(item.externalId).trim()
+          });
+
+          return {
+            ...item,
+            meta: {
+              ...(item.meta || {}),
+              seriesStatus: lifecycle.seriesStatus,
+              lastEpisodeToAir: lifecycle.lastEpisodeToAir,
+              nextEpisodeToAir: lifecycle.nextEpisodeToAir
+            }
+          };
+        } catch (_) {
+          partial = true;
+
+          // Conservar fechas conocidas si el proveedor falla.
+          return item;
+        }
+      })
+    );
+
+    const result = _buildHomeSeriesNews(refreshed, now);
+
+    return partial
+      ? { ...result, partial: true }
+      : result;
   }
 
   async function getLibrary() {

@@ -1449,6 +1449,12 @@ function renderHomeSeriesNews(data, state = "ready") {
     feedback.textContent = t("home_loading");
   } else if (state === "error") {
     feedback.textContent = t("home_news_error");
+  } else if (data?.partial === true) {
+    feedback.textContent = t(
+      selected.rows.length
+        ? "home_news_partial"
+        : "home_news_error"
+    );
   } else if (!selected.rows.length) {
     feedback.textContent = t("home_news_empty");
   } else {
