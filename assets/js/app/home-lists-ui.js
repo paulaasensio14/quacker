@@ -264,6 +264,14 @@ function setHomeDashboardLoading(isLoading) {
     homeView.setAttribute("aria-busy", isLoading ? "true" : "false");
   }
 
+  // Solo finalizar la carga global.
+  // Los refrescos posteriores no vuelven a activarla.
+  if (!isLoading) {
+    const skeleton = document.getElementById("ds09HomeSkeleton");
+
+    if (skeleton) skeleton.hidden = true;
+  }
+
   const markBtn = document.querySelector("#btnMarkLastActivity");
   if (markBtn && isLoading) {
     markBtn.dataset.itemId = "";
@@ -273,7 +281,11 @@ function setHomeDashboardLoading(isLoading) {
   }
 
   const backlogContainer = $("#backlogList");
-  if (backlogContainer && isLoading) {
+  if (
+    backlogContainer &&
+    isLoading &&
+    !backlogContainer.innerHTML?.trim()
+  ) {
     backlogContainer.innerHTML = `
       <article class="home-empty-card home-empty-card--compact" aria-live="polite">
         <h3>${t("home_backlog_loading_title")}</h3>
@@ -3164,6 +3176,32 @@ function setHomeVariantStatus(key = "", retry = false) {
     return;
   }
 
+  // DS-09: carga inicial de Inicio.
+  // El skeleton no determina la variante del usuario.
+  const skeleton = document.getElementById("ds09HomeSkeleton");
+
+  if (skeleton) {
+    const wasVisible = !skeleton.hidden;
+
+    if (retry || homeCurrentVariant === "new") {
+      skeleton.hidden = true;
+
+      if (wasVisible) {
+        document.getElementById("view-home")
+          ?.setAttribute("aria-busy", "false");
+      }
+
+    } else if (
+      key === "home_loading" &&
+      homeCurrentVariant === "loading"
+    ) {
+      skeleton.hidden = false;
+
+      document.getElementById("view-home")
+        ?.setAttribute("aria-busy", "true");
+    }
+  }
+
   elements.status.hidden = !key;
   elements.retry.hidden = !retry;
 
@@ -5332,6 +5370,25 @@ function activateHomeNewCollaboration() {
       if (inProgressEl) inProgressEl.textContent = "–";
       if (completedYearEl) completedYearEl.textContent = "–";
       if (streakEl) streakEl.textContent = "–";
+
+      // Si falla la carga antes del render habitual,
+      // no dejar una pantalla de skeleton permanente.
+      const skeleton = document.getElementById("ds09HomeSkeleton");
+
+      if (skeleton && !skeleton.hidden) {
+        if (homeCurrentVariant === "habitual") {
+          try {
+            setHomeDashboardError(true);
+          } finally {
+            setHomeDashboardLoading(false);
+          }
+        } else {
+          setHomeVariantStatus(
+            "home_new_variant_error",
+            true
+          );
+        }
+      }
     } finally {
       // Quitar estados de loading suaves (si se pusieron)
       continueGrid?.classList.remove("is-loading");

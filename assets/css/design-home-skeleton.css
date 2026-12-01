@@ -1,0 +1,309 @@
+
+
+/* DS-09: Inicio skeleton */
+
+#view-home #ds09HomeSkeleton {
+  display: grid;
+  min-width: 0;
+  gap: var(--q-space-4);
+  pointer-events: none;
+  user-select: none;
+}
+
+#ds09HomeSkeleton[hidden] {
+  display: none !important;
+}
+
+#view-home .ds09-skeleton-shape {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--q-skeleton-base);
+  border-radius: var(--q-radius-control);
+}
+
+#view-home .ds09-skeleton-shape::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--q-skeleton-highlight) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: qSkeletonShimmer 1600ms ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Cabecera */
+
+#view-home .ds09-skeleton-header {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding-block: 4px 8px;
+  min-width: 0;
+}
+
+#view-home .ds09-skeleton-eyebrow {
+  width: min(36%, 152px);
+  height: 12px;
+}
+
+#view-home .ds09-skeleton-heading {
+  width: min(76%, 320px);
+  height: 28px;
+}
+
+/* Estructura principal */
+
+#view-home .ds09-skeleton-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+  min-width: 0;
+}
+
+#view-home .ds09-skeleton-main,
+#view-home .ds09-skeleton-aside,
+#view-home .ds09-skeleton-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+}
+
+#view-home .ds09-skeleton-main {
+  gap: 22px;
+}
+
+#view-home .ds09-skeleton-aside {
+  gap: 14px;
+}
+
+#view-home .ds09-skeleton-section {
+  gap: 14px;
+}
+
+#view-home .ds09-skeleton-section-title {
+  width: min(65%, 220px);
+  height: 20px;
+}
+
+#view-home .ds09-skeleton-section-title-short {
+  width: min(48%, 184px);
+}
+
+/* Continua donde lo dejaste */
+
+#view-home .ds09-skeleton-cards {
+  display: grid;
+  grid-template-columns:
+    repeat(
+      auto-fit,
+      minmax(min(100%, max(270px, 45%)), 1fr)
+    );
+  gap: var(--q-space-3);
+  min-width: 0;
+}
+
+#view-home .ds09-skeleton-card {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--q-border);
+  border-radius: var(--q-radius-card);
+  background: var(--q-surface);
+}
+
+#view-home .ds09-skeleton-cover {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  align-self: center;
+}
+
+#view-home .ds09-skeleton-card-body {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  min-width: 0;
+  gap: 7px;
+}
+
+#view-home .ds09-skeleton-chip {
+  width: min(45%, 56px);
+  height: 15px;
+}
+
+#view-home .ds09-skeleton-line-title {
+  width: 85%;
+  height: 13px;
+}
+
+#view-home .ds09-skeleton-line-meta {
+  width: 58%;
+  height: 10px;
+}
+
+#view-home .ds09-skeleton-progress {
+  width: 100%;
+  height: 5px;
+  margin-top: 6px;
+  border-radius: 999px;
+}
+
+#view-home .ds09-skeleton-button {
+  width: min(70%, 104px);
+  height: 26px;
+}
+
+/* Paneles de resumen */
+
+#view-home .ds09-skeleton-panel {
+  width: 100%;
+  border-radius: var(--q-radius-card);
+}
+
+#view-home .ds09-skeleton-panel-large {
+  min-height: 200px;
+}
+
+#view-home .ds09-skeleton-panel-small {
+  min-height: 128px;
+}
+
+/* Contenidos inferiores */
+
+#view-home .ds09-skeleton-posters {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+#view-home .ds09-skeleton-poster {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  min-width: 0;
+}
+
+#view-home .ds09-skeleton-poster-cover {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+}
+
+#view-home .ds09-skeleton-poster-title {
+  width: 80%;
+  height: 10px;
+}
+
+/* Misma distribucion principal que Inicio DS-09 */
+
+@media (min-width: 1180px) {
+  #view-home .ds09-skeleton-layout {
+    grid-template-columns:
+      minmax(0, 2.3fr) minmax(260px, 1fr);
+  }
+}
+
+/* Tablet y movil */
+
+@media (max-width: 900px) {
+  #view-home .ds09-skeleton-posters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  #view-home .ds09-skeleton-cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--q-space-2);
+  }
+
+  #view-home .ds09-skeleton-card {
+    grid-template-columns: 64px minmax(0, 1fr);
+    padding: 12px;
+    gap: 10px;
+  }
+
+  #view-home .ds09-skeleton-heading {
+    width: 84%;
+    height: 24px;
+  }
+
+  #view-home .ds09-skeleton-main {
+    gap: 18px;
+  }
+
+  #view-home .ds09-skeleton-aside {
+    gap: 12px;
+  }
+
+  #view-home .ds09-skeleton-posters {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 360px) {
+  #view-home .ds09-skeleton-posters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Accesibilidad: mantener formas sin animacion */
+
+@media (prefers-reduced-motion: reduce) {
+  #view-home .ds09-skeleton-shape::after {
+    animation: none;
+    transform: none;
+    display: none;
+  }
+}
+
+
+/* DS-09: transicion del skeleton al contenido real */
+
+/*
+ * Mantener los montajes reales fuera del layout y del foco
+ * mientras el skeleton global este visible.
+ *
+ * No alterar sus atributos de estado: la variante y los
+ * paneles siguen controlados por la implementacion DS-09.
+ */
+
+#view-home #ds09HomeSkeleton:not([hidden]) ~ #ds09HabitualHomeMount,
+#view-home #ds09HomeSkeleton:not([hidden]) ~ #ds09NewHomeMount {
+  display: none !important;
+}
+
+/*
+ * Conservar el mensaje de carga disponible para tecnologias
+ * de asistencia, sin duplicarlo visualmente junto al skeleton.
+ *
+ * Al ocultar el skeleton, el mensaje de error y su boton
+ * de reintento recuperan su presentacion habitual.
+ */
+
+#view-home #ds09HomeSkeleton:not([hidden]) ~ #ds09HomeVariantStatus {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  pointer-events: none;
+}
