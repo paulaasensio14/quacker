@@ -326,6 +326,7 @@ test(
       "home_news_open_error",
       "home_news_empty",
       "home_news_error",
+      "home_news_partial",
       "home_news_count"
     ]) {
       assert.equal(
@@ -495,6 +496,24 @@ test(
 
     assert.equal(f.list.hidden, true);
     assert.equal(f.feedback.textContent, "home_news_empty");
+
+    f.render({
+      upcoming: [entry(9)],
+      recent: [],
+      partial: true
+    });
+
+    assert.equal(f.list.hidden, false);
+    assert.equal(f.feedback.textContent, "home_news_partial");
+
+    f.render({
+      upcoming: [],
+      recent: [],
+      partial: true
+    });
+
+    assert.equal(f.list.hidden, true);
+    assert.equal(f.feedback.textContent, "home_news_error");
 
     const older = f.refresh();
     const newer = f.refresh();

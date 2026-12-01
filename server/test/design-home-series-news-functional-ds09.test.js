@@ -89,6 +89,24 @@ function fixture({
         return { unexpected: true };
       }
 
+      if (path.endsWith("/lifecycle")) {
+        const id = decodeURIComponent(path.split("/")[5]);
+        const item = items.find(
+          entry => String(entry.externalId) === id
+        );
+
+        assert.ok(item);
+        assert.equal(method, "GET");
+
+        return {
+          seriesStatus: item.meta?.seriesStatus ?? "",
+          lastEpisodeToAir: item.meta?.lastEpisodeToAir ?? null,
+          nextEpisodeToAir: item.meta?.nextEpisodeToAir ?? null
+        };
+      }
+
+      assert.equal(path, "/library");
+
       return wrapped
         ? { items }
         : items;
@@ -99,6 +117,14 @@ function fixture({
     extract(
       "  function _isTerminalSeriesLifecycleStatus(",
       "  function _shouldRefreshDynamicSeries("
+    ),
+    context
+  );
+
+  vm.runInContext(
+    extract(
+      "  const _seriesLifecycleReadCache =",
+      "  function _hasDynamicSeriesStateChanged("
     ),
     context
   );
@@ -207,7 +233,7 @@ test(
 );
 
 test(
-  "HOME-06A: solo series personales seguidas y estados compatibles",
+  "HOME-06A: series personales guardadas y estados compatibles",
   () => {
     const f = fixture();
 
@@ -256,7 +282,7 @@ test(
 
     assert.deepEqual(
       result.upcoming.map(row => row.externalId),
-      ["1"]
+      ["1", "2"]
     );
 
     assert.deepEqual(
@@ -388,7 +414,13 @@ test(
 
     assert.deepEqual(
       http.requests,
-      [{ method: "GET", path: "/library" }]
+      [
+        { method: "GET", path: "/library" },
+        {
+          method: "GET",
+          path: "/explore/item/tmdb/serie/1/lifecycle"
+        }
+      ]
     );
 
     const unavailable = fixture({
@@ -432,7 +464,7 @@ test(
 
     assert.doesNotMatch(
       block,
-      /updateLibraryItem\(|saveState\(|_getExploreSeriesLifecycle\(|Math\.random/
+      /updateLibraryItem\(|saveState\(|Math\.random/
     );
   }
 );
