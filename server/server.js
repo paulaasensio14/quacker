@@ -407,6 +407,20 @@ const moderationReportAttemptRateLimit =
 
 let mailTransporter = null;
 
+// Los recursos publicos existentes no necesitan leer ni renovar sesiones.
+// Mantener las cabeceras de seguridad y el fallback habitual de Express.
+app.use(
+  "/assets",
+  express.static(
+    PUBLIC_ASSETS_ROOT,
+    {
+      dotfiles: "deny",
+      index: false,
+      redirect: false
+    }
+  )
+);
+
 app.use(
   session({
     name: SESSION_COOKIE_NAME,
@@ -11591,18 +11605,6 @@ app.get("/u/:username", (req, res, next) => {
     }
   );
 });
-
-app.use(
-  "/assets",
-  express.static(
-    PUBLIC_ASSETS_ROOT,
-    {
-      dotfiles: "deny",
-      index: false,
-      redirect: false
-    }
-  )
-);
 
 // Defensa adicional para cualquier ruta interna o oculta no reconocida.
 app.use(blockSensitiveStaticPaths);
